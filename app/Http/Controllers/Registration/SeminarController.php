@@ -2,115 +2,157 @@
 
 namespace App\Http\Controllers\Registration;
 
-use App\Enums\EventName;
 use App\Http\Controllers\Controller;
 use App\Jobs\GenerateQr;
-use App\Jobs\SendQrToEmail;
-use App\Jobs\SendQrToWhatsapp;
-use App\Models\Event;
 use App\Models\Registration;
-use App\Settings\RegistrationSettings;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\URL;
 use Inertia\Inertia;
+use Illuminate\Validation\ValidationException;
+use Intervention\Image\Facades\Image;
 
 class SeminarController extends Controller
 {
-    public function showWelcome()
+    /**
+     * Menampilkan halaman form registrasi BNI Seminar.
+     */
+    public function showForm()
     {
-        return Inertia::render('RegistrationWelcome', [
-            'redirectTo' => route('seminar.show_form'),
-            'title' => 'Registrasi Seminar IKA ISMEI',
-            'images' => [
-                'logo_ikaismei' => asset('images/logo-ika-ismei_compressed.png'),
-                'people_pic' => asset('images/FOTO-ORANG_compressed.png'),
-            ],
-        ]);
-    }
-
-    public function showForm(RegistrationSettings $registrationSettings)
-    {
-        $event = Event::where('name', 'Seminar IKA ISMEI')->first();
-
-        $registrations = Registration::where('event_id', $event->id)->get();
-        $sessionCounts = $registrations->groupBy('extras.session')
-            ->map->count()
-            ->toArray();
-
-        $sessions = [
-            [
-                'value' => 1,
-                'label' => "Sesi 1",
-                'limit' => $registrationSettings->session_1_limit,
-                'registered' => $sessionCounts[1] ?? 0,
-            ],
-            [
-                'value' => 2,
-                'label' => "Sesi 2",
-                'limit' => $registrationSettings->session_2_limit,
-                'registered' => $sessionCounts[2] ?? 0,
-            ],
-            [
-                'value' => 3,
-                'label' => "Sesi 3",
-                'limit' => $registrationSettings->session_3_limit,
-                'registered' => $sessionCounts[3] ?? 0,
-            ],
-        ];
-
-        foreach ($sessions as &$s) {
-            $remaining = $s['limit'] - $s['registered'];
-            $s['remaining'] = max($remaining, 0);
-            $s['disabled'] = $remaining <= 0;
-            $s['label'] = "{$s['label']} ({$s['remaining']} kursi tersisa)";
-        }
-
         return Inertia::render('Registration/Seminar', [
-            'sessions' => $sessions,
             'images' => [
-                'logo_ikaismei' => asset('images/logo-ika-ismei_compressed.png'),
+                'logo_bni' => asset('images/Group7.png'),
             ],
         ]);
     }
 
+    /**
+     * Memproses data dari form registrasi BNI Seminar.
+     */
     public function submitForm(Request $request)
     {
-        $validated = $request->validate([
-            'name' => ['required', 'max:255'],
-            'phone' => ['required'],
-            'email' => ['required', 'email', 'max:255'],
-            'organization' => ['required', 'max:255'],
-            'session' => ['required', 'numeric'],
-        ]);
+        try {
+            // Validasi - ukuran max dikurangi ke 2MB karena sudah ada kompresi di frontend
+            $validated = $request->validate([
+                'name' => ['required', 'string', 'min:3', 'max:255'],
+                'company_name' => ['required', 'string', 'max:255'],
+                'phone' => ['required', 'string', 'regex:/^(\+?62|0)\d{8,}$/'],
+                'business_classification' => ['required', 'string', 'max:255'],
+                'business_type' => ['required', 'string', 'max:255'],
+                'sponsor_name' => ['required', 'string', 'max:255'],
+                'payment_proof' => ['required', 'file', 'mimes:jpeg,jpg,png', 'max:2048'], // Dikurangi ke 2MB
+            ], [
+                'name.required' => 'Nama lengkap wajib diisi.',
+                'name.min' => 'Nama lengkap minimal 3 karakter.',
+                'company_name.required' => 'Nama perusahaan wajib diisi.',
+                'phone.required' => 'Nomor telepon wajib diisi.',
+                'phone.regex' => 'Format nomor telepon tidak valid. Gunakan format: 0812... atau +6281...',
+                'business_classification.required' => 'Klasifikasi usaha wajib diisi.',
+                'business_type.required' => 'Barang/Jasa wajib diisi.',
+                'sponsor_name.required' => 'Nama sponsor yang mengundang wajib diisi.',
+                'payment_proof.required' => 'Bukti bayar wajib diupload.',
+                'payment_proof.mimes' => 'Bukti bayar harus berupa file gambar (jpeg, jpg, png).',
+                'payment_proof.max' => 'Ukuran file maksimal 2MB.',
+            ]);
 
-        $registration =  Registration::create(array_merge($validated, [
-            'is_approved' => true,
-            'approved_at' => now(),
-            'event_id' => Event::where('name', 'Seminar IKA ISMEI')->first()->id,
-            'extras' => [
-                'event_name' => EventName::SEMINAR->value,
-                'type' => 'regular',
-                'has_session' => true,
-                'session' => $validated['session'],
-                'organization' => $validated['organization'],
-            ],
-        ]));
+            // Upload file dengan kompresi
+            $paymentProofPath = null;
+            if ($request->hasFile('payment_proof')) {
+                $file = $request->file('payment_proof');
+                $filename = time() . '_' . uniqid() . '.jpg';
+                
+                // CARA 1: Tanpa Intervention Image (Simple & Fast)
+                // Sudah cukup karena kompresi di frontend sudah jalan
+                $paymentProofPath = $file->storeAs('payment_proofs', $filename, 'public');
 
-        GenerateQr::dispatchSync($registration);
-        Bus::chain([
-            new SendQrToEmail($registration),
-            // new SendQrToWhatsapp($registration),
-        ])->dispatch();
+                /* 
+                // CARA 2: Dengan Intervention Image (Lebih Optimal)
+                // Uncomment jika sudah install: composer require intervention/image
+                
+                $image = Image::make($file)
+                    ->resize(1200, null, function ($constraint) {
+                        $constraint->aspectRatio();
+                        $constraint->upsize();
+                    })
+                    ->encode('jpg', 75); // Quality 75%
+                    
+                Storage::disk('public')->put('payment_proofs/' . $filename, (string) $image);
+                $paymentProofPath = 'payment_proofs/' . $filename;
+                */
 
-        $signedUrl = URL::temporarySignedRoute(
-            'registration_success',
-            now()->addHour(),
-            ['registration' => $registration->id]
-        );
+                Log::info('Payment proof uploaded', [
+                    'filename' => $filename,
+                    'path' => $paymentProofPath,
+                    'original_size' => $file->getSize(),
+                ]);
+            }
 
-        return redirect($signedUrl)->with('info', [
-            'success' =>  'Berhasil mendaftar pada Seminar IKA ISMEI',
-        ]);
+            // Simpan data ke database
+            $registration = Registration::create([
+                'name' => $validated['name'],
+                'company_name' => $validated['company_name'],
+                'phone' => $validated['phone'],
+                'business_classification' => $validated['business_classification'],
+                'business_type' => $validated['business_type'],
+                'sponsor_name' => $validated['sponsor_name'],
+                'payment_proof' => $paymentProofPath,
+                'is_approved' => false,
+                'approved_at' => null,
+                'has_attended' => false,
+            ]);
+
+            Log::info('Registration created successfully', [
+                'registration_id' => $registration->id,
+                'unique_code' => $registration->unique_code,
+                'name' => $registration->name,
+            ]);
+
+            // Generate QR Code (async untuk tidak memperlambat response)
+            try {
+                // Gunakan dispatch() bukan dispatchSync() agar tidak blocking
+                GenerateQr::dispatch($registration);
+            } catch (\Exception $e) {
+                Log::warning('QR generation failed', ['error' => $e->getMessage()]);
+            }
+
+            // Return response untuk modal sukses di frontend
+            return back()->with([
+                'success' => true,
+                'registration' => [
+                    'id' => $registration->id,
+                    'unique_code' => $registration->unique_code,
+                    'name' => $registration->name,
+                    'phone' => $registration->phone,
+                ]
+            ]);
+
+        } catch (ValidationException $e) {
+            Log::warning('Validation failed', [
+                'errors' => $e->errors(),
+            ]);
+
+            return back()
+                ->withErrors($e->errors())
+                ->withInput($request->except('payment_proof'));
+
+        } catch (\Exception $e) {
+            Log::error('Registration submission failed', [
+                'error' => $e->getMessage(),
+                'trace' => $e->getTraceAsString(),
+            ]);
+
+            return back()
+                ->with('error', 'Terjadi kesalahan pada server. Silakan coba lagi.')
+                ->withInput($request->except('payment_proof'));
+        }
+    }
+
+    /**
+     * Menampilkan halaman welcome.
+     */
+    public function showWelcome()
+    {
+        return Inertia::render('Registration/Seminar/Welcome');
     }
 }

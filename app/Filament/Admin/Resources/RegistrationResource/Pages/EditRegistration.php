@@ -3,10 +3,8 @@
 namespace App\Filament\Admin\Resources\RegistrationResource\Pages;
 
 use App\Filament\Admin\Resources\RegistrationResource;
-use App\Models\Seat;
 use Filament\Actions;
 use Filament\Resources\Pages\EditRecord;
-use Illuminate\Support\Facades\DB;
 
 class EditRegistration extends EditRecord
 {
@@ -15,6 +13,7 @@ class EditRegistration extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
+            Actions\ViewAction::make(),
             Actions\DeleteAction::make(),
             Actions\ForceDeleteAction::make(),
             Actions\RestoreAction::make(),
@@ -28,21 +27,24 @@ class EditRegistration extends EditRecord
 
     protected function mutateFormDataBeforeSave(array $data): array
     {
-        if (! str_starts_with($data['phone'], '+62')) {
-            $data['phone'] = '+62' . ltrim($data['phone'], '0+');
+        // Normalisasi nomor telepon
+        if (!empty($data['phone'])) {
+            $cleanedPhone = preg_replace('/[^0-9]/', '', $data['phone']);
+            
+            // Hapus prefix 62 jika ada
+            if (substr($cleanedPhone, 0, 2) === '62') {
+                $data['phone'] = substr($cleanedPhone, 2);
+            }
+            // Hapus 0 di awal jika ada
+            elseif (substr($cleanedPhone, 0, 1) === '0') {
+                $data['phone'] = substr($cleanedPhone, 1);
+            }
+            // Jika tidak ada prefix, gunakan apa adanya
+            else {
+                $data['phone'] = $cleanedPhone;
+            }
         }
 
         return $data;
-    }
-
-    protected function afterSave(): void
-    {
-        $extras = $this->record->extras ?? [];
-
-        $extras['organization'] = $this->form->getState()['organization'] ?? null;
-
-        $this->record->updateQuietly([
-            'extras' => $extras,
-        ]);
     }
 }

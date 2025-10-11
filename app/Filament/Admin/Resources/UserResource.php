@@ -52,6 +52,7 @@ class UserResource extends Resource
 
                     Select::make('roles')
                         ->relationship('roles', 'name')
+                        ->multiple() // Sebaiknya tambahkan multiple() jika user bisa punya lebih dari 1 role
                         ->preload()
                         ->searchable(),
                 ]),
@@ -72,7 +73,7 @@ class UserResource extends Resource
 
                 TextColumn::make('roles.name')
                     ->label('Roles')
-                    ->formatStateUsing(fn($state) => implode(', ', $state ?? [])),
+                    ->formatStateUsing(fn($state) => implode(', ', (array) $state)), // <-- PERBAIKAN DI BARIS INI
 
                 TextColumn::make('created_at')
                     ->dateTime()

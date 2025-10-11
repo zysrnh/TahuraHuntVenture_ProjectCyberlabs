@@ -1,10 +1,10 @@
 <style>
   body {
-    background: #174492 !important;
+    background: #ffffffff !important;
   }
 
   .fi-btn {
-    background-color: #43BA66 !important;
+    background-color: #D71920 !important;
   }
 
   .fi-logo {

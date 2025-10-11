@@ -4,17 +4,12 @@ namespace App\Filament\Admin\Resources\RegistrationResource\Pages;
 
 use App\Filament\Admin\Resources\RegistrationResource;
 use App\Jobs\GenerateQr;
-use App\Models\Seat;
-use App\Services\QrService;
 use Filament\Actions;
 use Filament\Resources\Pages\CreateRecord;
-use Illuminate\Support\Facades\File;
-use Illuminate\Support\Facades\Storage;
 
 class CreateRegistration extends CreateRecord
 {
     protected static string $resource = RegistrationResource::class;
-    protected int $seatId;
 
     protected function getRedirectUrl(): string
     {
@@ -23,23 +18,36 @@ class CreateRegistration extends CreateRecord
 
     protected function mutateFormDataBeforeCreate(array $data): array
     {
-        $this->seatId = $data['seat_id'];
-        unset($data['seat_id']);
-
-        if (! str_starts_with($data['phone'], '+62')) {
-            $data['phone'] = '+62' . ltrim($data['phone'], '0+');
+        // Normalisasi nomor telepon
+        if (!empty($data['phone'])) {
+            $cleanedPhone = preg_replace('/[^0-9]/', '', $data['phone']);
+            
+            // Hapus prefix 62 jika ada
+            if (substr($cleanedPhone, 0, 2) === '62') {
+                $data['phone'] = substr($cleanedPhone, 2);
+            }
+            // Hapus 0 di awal jika ada
+            elseif (substr($cleanedPhone, 0, 1) === '0') {
+                $data['phone'] = substr($cleanedPhone, 1);
+            }
+            // Jika tidak ada prefix, gunakan apa adanya
+            else {
+                $data['phone'] = $cleanedPhone;
+            }
         }
+
+        // Set default approval status
+        $data['is_approved'] = false;
+        $data['approved_at'] = null;
+        $data['has_attended'] = false;
+        $data['attended_at'] = null;
 
         return $data;
     }
 
     protected function afterCreate(): void
     {
-        $extras = $this->record->extras ?? [];
-
-        $extras['organization'] = $this->form->getState()['organization'] ?? null;
-
-        $this->record->extras = $extras;
-        $this->record->saveQuietly();
+        // Generate QR code setelah registration dibuat
+        GenerateQr::dispatch($this->record);
     }
 }

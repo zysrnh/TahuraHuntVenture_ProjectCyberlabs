@@ -21,7 +21,7 @@ Route::get('/storage-link', function () {
     echo 'Symlink completed '. $success;
 });
 
-Route::redirect('/', 'pelantikan');
+Route::redirect('/', 'form');
 
 Route::get('/full', FullRegistrationController::class)->name('full_registration');
 
@@ -34,8 +34,9 @@ Route::prefix('/pelantikan')->name('pelantikan.')->group(function () {
     Route::get('/registration', [InaugurationController::class, 'showForm'])->name('show_form');
     Route::post('/registration', [InaugurationController::class, 'submitForm'])->name('submit_form');
 });
-Route::prefix('/seminar')->name('seminar.')->group(function () {
-    Route::get('/', [SeminarController::class, 'showWelcome'])->name('show_welcome');
+Route::prefix('/form')->name('form.')->group(function () {
+   Route::get('/', [SeminarController::class, 'showWelcome'])->name('show_welcome');
     Route::get('/registration', [SeminarController::class, 'showForm'])->name('show_form');
     Route::post('/registration', [SeminarController::class, 'submitForm'])->name('submit_form');
 });
+

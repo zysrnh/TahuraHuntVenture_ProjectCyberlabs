@@ -33,7 +33,7 @@ class TwilioLogService
             'to' => $messageInstance->to,
             'status' => $messageInstance->status,
             'registration_id' => $registration->id,
-        ]);
+        ]);         
     }
 
     public function logFailedMessage(Exception $e, string $recipientNumber, Registration $registration): void

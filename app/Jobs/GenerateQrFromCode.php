@@ -32,5 +32,6 @@ class GenerateQrFromCode implements ShouldQueue
 
         File::ensureDirectoryExists(storage_path($folder));
         $qr->saveToFile($fullPath);
+
     }
 }

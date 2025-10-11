@@ -1,0 +1,92 @@
+<?php
+
+namespace App\Jobs;
+
+use App\Models\Registration;
+use App\Services\MessagingService;
+use App\Services\TwilioService;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Queue\Queueable;
+
+class SendQrToWhatsapp implements ShouldQueue
+{
+    use Queueable;
+
+    /**
+     * Create a new job instance.
+     */
+    public function __construct(public Registration $registration) {}
+
+    /**
+     * Execute the job.
+     */
+    public function handle(): void
+    {
+        $messagingService = app(MessagingService::class);
+        $recipientNumber = $messagingService->parseTelToInternational($this->registration->phone);
+
+        // --- BAGIAN PENTING YANG DIPERBAIKI ---
+        app(TwilioService::class)->sendMessageWithImage(
+            $recipientNumber,
+            $this->registration->qr_code_url, // <-- Diubah dari qr_full_path
+            $this->registration,
+        );
+    }
+}
+
+<?php
+
+namespace App\Jobs;
+
+use App\Models\Registration;
+use App\Services\QrService;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Storage; // <-- PASTIKAN INI ADA
+
+class GenerateQr implements ShouldQueue
+{
+    use Queueable;
+
+    /**
+     * Create a new job instance.
+     */
+    public function __construct(public Registration $registration)
+    {
+        //
+    }
+
+    /**
+     * Execute the job.
+     */
+    public function handle(): void
+    {
+        $registration = $this->registration;
+        
+        $qr = app(QrService::class)->generate(data: $registration->unique_code);
+
+        // Menentukan path dan nama file
+        $folder = 'app/public/qr_codes';
+        $filename = $registration->unique_code . '.png';
+        $fullPath = storage_path("{$folder}/{$filename}");
+
+        // Memastikan direktori ada dan menyimpan file
+        File::ensureDirectoryExists(storage_path($folder));
+        $qr->saveToFile($fullPath);
+
+        // --- BAGIAN PENTING YANG DITAMBAHKAN ---
+
+        // 1. Simpan path absolut server ke database
+        $registration->qr_full_path = $fullPath;
+
+        // 2. Buat path relatif untuk URL publik
+        $publicPath = "qr_codes/{$filename}";
+
+        // 3. Buat URL publik lengkap dan simpan ke database
+        $registration->qr_code_url = Storage::disk('public')->url($publicPath);
+
+        // 4. Simpan semua perubahan ke database
+        $registration->save();
+    }
+}

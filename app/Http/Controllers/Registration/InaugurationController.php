@@ -30,7 +30,7 @@ class InaugurationController extends Controller
     }
 
     public function showForm()
-    {
+    { 
         return Inertia::render('Registration/Inauguration', [
             'images' => [
                 'logo_ikaismei' => asset('images/logo-ika-ismei_compressed.png'),

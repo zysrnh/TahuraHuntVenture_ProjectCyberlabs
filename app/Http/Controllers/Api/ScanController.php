@@ -13,20 +13,16 @@ class ScanController extends Controller
         // Validate request
         $validated = $request->validate([
             'unique_code' => 'required|string',
-            'override'    => 'nullable',
         ]);
 
         // Find registration
-        $query = Registration::query()
-            ->where('unique_code', $validated['unique_code']);
-
-        $registration = $query->with('seat')->first();
+        $registration = Registration::where('unique_code', $validated['unique_code'])->first();
 
         // If not found
         if (!$registration) {
             return response()->json([
                 'success' => false,
-                'message' => 'Registration not found.',
+                'message' => 'Registrasi tidak ditemukan.',
                 'data'    => null,
             ], 404);
         }
@@ -35,38 +31,32 @@ class ScanController extends Controller
         if (!$registration->is_approved) {
             return response()->json([
                 'success' => false,
-                'message' => 'Registration is not approved.',
+                'message' => 'Registrasi belum disetujui.',
                 'data'    => $registration,
             ], 403);
         }
 
-        // If override flag is set — just return model
-        if (!empty($validated['override']) && $request->boolean('override')) {
-            return response()->json([
-                'success' => true,
-                'message' => 'Override active — returning registration data without marking attendance.',
-                'data'    => $registration,
-            ], 200);
-        }
-
-        // If already attended
-        if (!empty($registration->attended_at)) {
+        // Check if already attended
+        if ($registration->has_attended) {
             return response()->json([
                 'success' => false,
-                'message' => 'Registrant has already attended.',
+                'message' => 'Peserta sudah melakukan absensi sebelumnya.',
                 'data'    => $registration,
-            ], 409); // Conflict
+            ], 409);
         }
 
         // Mark attendance
         $registration->update([
-            'attended_at' => now(),
             'has_attended' => true,
+            'attended_at' => now(),
         ]);
+
+        // Refresh the model to get updated data
+        $registration->refresh();
 
         return response()->json([
             'success' => true,
-            'message' => 'Attendance marked successfully.',
+            'message' => 'Absensi berhasil dicatat.',
             'data'    => $registration,
         ], 200);
     }
