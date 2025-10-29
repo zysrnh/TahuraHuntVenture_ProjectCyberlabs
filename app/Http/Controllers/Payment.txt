@@ -1,0 +1,331 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Jobs\GenerateQr;
+use App\Jobs\SendQrToWhatsapp;
+use App\Models\Registration;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
+use Inertia\Inertia;
+use Midtrans\Config;
+use Midtrans\Snap;
+use Midtrans\Notification;
+
+class PaymentController extends Controller
+{
+    public function __construct()
+    {
+        Config::$serverKey = config('midtrans.server_key');
+        Config::$isProduction = config('midtrans.is_production');
+        Config::$isSanitized = config('midtrans.is_sanitized');
+        Config::$is3ds = config('midtrans.is_3ds');
+    }
+
+    /**
+     * ✅ TAMPILKAN CHECKOUT PAGE (DATA MASIH DI SESSION, BELUM DI DATABASE)
+     */
+    public function checkout()
+    {
+        try {
+            // ✅ AMBIL DATA DARI SESSION
+            $registrationType = session('checkout_registration_type');
+            $participants = session('checkout_participants');
+            $totalParticipants = session('checkout_total_participants');
+
+            Log::info('💳 CHECKOUT PAGE ACCESSED', [
+                'session_id' => session()->getId(),
+                'registration_type' => $registrationType,
+                'total_participants' => $totalParticipants,
+                'has_data' => !empty($participants),
+            ]);
+
+            if (!$participants || empty($participants)) {
+                Log::warning('⚠️ No checkout data in session', [
+                    'session_id' => session()->getId(),
+                ]);
+                
+                return redirect()->route('form.show_form')
+                    ->with('error', 'Session expired. Silakan isi form kembali.');
+            }
+
+            // ✅ HITUNG AMOUNT
+            $pricePerParticipant = 1;
+            $amount = $pricePerParticipant * $totalParticipants;
+
+            // ✅ BUAT ORDER ID TEMPORARY (belum save ke DB)
+            $orderId = 'ARCHERY-' . uniqid() . '-' . time();
+
+            // ✅ PREPARE ITEM DETAILS
+            $itemDetails = [];
+            foreach ($participants as $index => $participant) {
+                $itemDetails[] = [
+                    'id' => 'archery-reg-' . ($index + 1),
+                    'price' => $pricePerParticipant,
+                    'quantity' => 1,
+                    'name' => "Tahura Archery - Peserta " . ($index + 1) . " ({$participant['name']})",
+                ];
+            }
+
+            // ✅ GET SNAP TOKEN
+            $params = [
+                'transaction_details' => [
+                    'order_id' => $orderId,
+                    'gross_amount' => $amount,
+                ],
+                'customer_details' => [
+                    'first_name' => $participants[0]['name'],
+                    'phone' => $participants[0]['phone'],
+                ],
+                'item_details' => $itemDetails,
+            ];
+
+            $snapToken = Snap::getSnapToken($params);
+
+            // ✅ SIMPAN ORDER_ID KE SESSION
+            session(['checkout_order_id' => $orderId]);
+            session()->save();
+
+            Log::info('✅ SNAP TOKEN GENERATED', [
+                'order_id' => $orderId,
+                'snap_token' => $snapToken,
+                'amount' => $amount,
+            ]);
+
+            return Inertia::render('Payment/Checkout', [
+                'snapToken' => $snapToken,
+                'orderId' => $orderId,
+                'amount' => $amount,
+                'pricePerParticipant' => $pricePerParticipant,
+                'registrationType' => $registrationType,
+                'totalParticipants' => $totalParticipants,
+                'participants' => $participants,
+                'itemDetails' => $itemDetails,
+            ]);
+
+        } catch (\Exception $e) {
+            Log::error('❌ CHECKOUT PAGE FAILED', [
+                'error' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+                'trace' => $e->getTraceAsString(),
+            ]);
+
+            return redirect()->route('form.show_form')
+                ->with('error', 'Gagal membuat checkout: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * ✅ PROCESS PAYMENT - SAVE TO DATABASE SETELAH PAYMENT SUCCESS
+     */
+    public function processPayment(Request $request)
+    {
+        DB::beginTransaction();
+        
+        try {
+            $orderId = $request->input('order_id');
+            
+            Log::info('💰 PROCESSING PAYMENT', [
+                'order_id' => $orderId,
+                'session_id' => session()->getId(),
+            ]);
+
+            // ✅ AMBIL DATA DARI SESSION
+            $participants = session('checkout_participants');
+            $registrationType = session('checkout_registration_type');
+
+            if (!$participants) {
+                throw new \Exception('Session data not found');
+            }
+
+            Log::info('📦 SESSION DATA RETRIEVED', [
+                'total_participants' => count($participants),
+                'registration_type' => $registrationType,
+            ]);
+
+            // ✅ SAVE SEMUA PESERTA KE DATABASE (MASING-MASING DAPAT RECORD)
+            $createdRegistrations = [];
+            
+            foreach ($participants as $index => $participant) {
+                $registration = Registration::create([
+                    'registration_type' => $registrationType,
+                    'name' => $participant['name'],
+                    'phone' => $participant['phone'],
+                    'club' => $participant['club'],
+                    'gender' => $participant['gender'],
+                    'domicile' => $participant['domicile'],
+                    'birth_date' => $participant['birth_date'],
+                    'shirt_size' => $participant['shirt_size'],
+                    'has_bow' => $participant['has_bow'],
+                    'bow_main_category' => $participant['bow_main_category'],
+                    'bow_category' => $participant['bow_category'],
+                    'order_id' => $orderId,
+                    'is_approved' => false,
+                    'is_paid' => true,
+                    'payment_status' => 'paid',
+                    'paid_at' => now(),
+                ]);
+
+                $createdRegistrations[] = $registration;
+
+                Log::info("✅ Registration #{$index} saved", [
+                    'id' => $registration->id,
+                    'unique_code' => $registration->unique_code,
+                    'name' => $registration->name,
+                    'registration_type' => $registration->registration_type,
+                ]);
+            }
+
+            DB::commit();
+            Log::info('✅ DATABASE TRANSACTION COMMITTED', [
+                'total_saved' => count($createdRegistrations),
+                'registration_type' => $registrationType,
+            ]);
+
+            // ✅ DISPATCH JOBS UNTUK GENERATE QR & SEND WA (SETIAP PESERTA DAPAT QR SENDIRI)
+            foreach ($createdRegistrations as $registration) {
+                try {
+                    GenerateQr::dispatch($registration);
+                    SendQrToWhatsapp::dispatch($registration)->delay(now()->addSeconds(5));
+                    
+                    Log::info("📤 Jobs dispatched for registration #{$registration->id}", [
+                        'name' => $registration->name,
+                        'phone' => $registration->phone,
+                    ]);
+                } catch (\Exception $jobError) {
+                    Log::error("⚠️ Job dispatch failed for registration #{$registration->id}", [
+                        'error' => $jobError->getMessage(),
+                    ]);
+                }
+            }
+
+            // ✅ CLEAR SESSION
+            session()->forget([
+                'checkout_registration_type',
+                'checkout_participants',
+                'checkout_total_participants',
+                'checkout_order_id',
+            ]);
+            session()->save();
+
+            Log::info('🧹 SESSION CLEARED');
+
+            Log::info('✅ PAYMENT PROCESSED SUCCESSFULLY', [
+                'order_id' => $orderId,
+                'total_registrations' => count($createdRegistrations),
+            ]);
+
+            // ✅ RETURN JSON RESPONSE (untuk dipanggil via AJAX dari frontend)
+            return response()->json([
+                'success' => true,
+                'registration_id' => $createdRegistrations[0]->id,
+                'redirect_url' => route('payment.success', ['registrationId' => $createdRegistrations[0]->id]),
+            ]);
+
+        } catch (\Exception $e) {
+            DB::rollBack();
+            
+            Log::error('❌ PAYMENT PROCESSING FAILED', [
+                'error' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+                'trace' => $e->getTraceAsString(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Payment processing failed: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * ✅ MIDTRANS CALLBACK
+     */
+    public function callback(Request $request)
+    {
+        try {
+            $notification = new Notification();
+
+            $orderId = $notification->order_id;
+            $transactionStatus = $notification->transaction_status;
+
+            Log::info('📥 MIDTRANS CALLBACK', [
+                'order_id' => $orderId,
+                'status' => $transactionStatus,
+            ]);
+
+            if ($transactionStatus == 'settlement' || $transactionStatus == 'capture') {
+                $existingRegistrations = Registration::where('order_id', $orderId)->get();
+                
+                if ($existingRegistrations->isEmpty()) {
+                    Log::info('⏳ Waiting for frontend to call processPayment', [
+                        'order_id' => $orderId,
+                    ]);
+                } else {
+                    Log::info('✅ Registrations already exist', [
+                        'order_id' => $orderId,
+                        'count' => $existingRegistrations->count(),
+                    ]);
+                }
+            }
+
+            return response()->json(['message' => 'Callback processed']);
+
+        } catch (\Exception $e) {
+            Log::error('❌ CALLBACK FAILED', [
+                'error' => $e->getMessage(),
+                'trace' => $e->getTraceAsString(),
+            ]);
+
+            return response()->json(['message' => 'Callback failed'], 500);
+        }
+    }
+
+    /**
+     * ✅ SUCCESS PAGE
+     */
+    public function success($registrationId)
+    {
+        try {
+            $registration = Registration::findOrFail($registrationId);
+            $allRegistrations = Registration::where('order_id', $registration->order_id)->get();
+
+            return Inertia::render('Payment/Success', [
+                'registration' => $registration,
+                'allRegistrations' => $allRegistrations,
+                'totalParticipants' => $allRegistrations->count(),
+            ]);
+
+        } catch (\Exception $e) {
+            Log::error('❌ SUCCESS PAGE FAILED', [
+                'registration_id' => $registrationId,
+                'error' => $e->getMessage(),
+            ]);
+
+            return redirect()->route('form.show_form')
+                ->with('error', 'Terjadi kesalahan.');
+        }
+    }
+
+    /**
+     * ✅ CHECK STATUS
+     */
+    public function checkStatus($registrationId)
+    {
+        try {
+            $registration = Registration::findOrFail($registrationId);
+
+            return response()->json([
+                'is_paid' => $registration->is_paid,
+                'payment_status' => $registration->payment_status,
+                'paid_at' => $registration->paid_at,
+            ]);
+
+        } catch (\Exception $e) {
+            return response()->json(['error' => 'Registration not found'], 404);
+        }
+    }
+}

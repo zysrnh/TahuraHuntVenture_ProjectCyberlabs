@@ -14,13 +14,12 @@ return new class extends Migration
         return config('telescope.storage.database.connection');
     }
 
-    /**
-     * Run the migrations.
-     */
-    public function up(): void
-    {
-        $schema = Schema::connection($this->getConnection());
+public function up(): void
+{
+    $schema = Schema::connection($this->getConnection());
 
+    // Cek dulu apakah tabel sudah ada
+    if (!$schema->hasTable('telescope_entries')) {
         $schema->create('telescope_entries', function (Blueprint $table) {
             $table->bigIncrements('sequence');
             $table->uuid('uuid');
@@ -37,24 +36,27 @@ return new class extends Migration
             $table->index('created_at');
             $table->index(['type', 'should_display_on_index']);
         });
+    }
 
+    if (!$schema->hasTable('telescope_entries_tags')) {
         $schema->create('telescope_entries_tags', function (Blueprint $table) {
             $table->uuid('entry_uuid');
             $table->string('tag');
-
             $table->primary(['entry_uuid', 'tag']);
             $table->index('tag');
-
             $table->foreign('entry_uuid')
                 ->references('uuid')
                 ->on('telescope_entries')
                 ->onDelete('cascade');
         });
+    }
 
+    if (!$schema->hasTable('telescope_monitoring')) {
         $schema->create('telescope_monitoring', function (Blueprint $table) {
             $table->string('tag')->primary();
         });
     }
+}
 
     /**
      * Reverse the migrations.

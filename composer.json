@@ -17,6 +17,7 @@
         "laravel/telescope": "^5.10",
         "laravel/tinker": "^2.10.1",
         "maatwebsite/excel": "^3.1",
+        "midtrans/midtrans-php": "^2.6",
         "propaganistas/laravel-phone": "^6.0",
         "pxlrbt/filament-excel": "^2.5",
         "tightenco/ziggy": "^2.5",

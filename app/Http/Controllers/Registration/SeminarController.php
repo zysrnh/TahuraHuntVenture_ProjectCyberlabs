@@ -3,156 +3,171 @@
 namespace App\Http\Controllers\Registration;
 
 use App\Http\Controllers\Controller;
-use App\Jobs\GenerateQr;
-use App\Models\Registration;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\URL;
 use Inertia\Inertia;
 use Illuminate\Validation\ValidationException;
-use Intervention\Image\Facades\Image;
 
 class SeminarController extends Controller
 {
-    /**
-     * Menampilkan halaman form registrasi BNI Seminar.
-     */
     public function showForm()
     {
         return Inertia::render('Registration/Seminar', [
             'images' => [
-                'logo_bni' => asset('images/Group7.png'),
+                'logo' => asset('images/archery_logo.png'),
             ],
         ]);
     }
 
     /**
-     * Memproses data dari form registrasi BNI Seminar.
+     * ✅ PREPARE CHECKOUT
+     * - Validasi input
+     * - Simpan data peserta ke session (belum ke DB)
+     * - Redirect ke route('payment.checkout') yang akan membuat transaksi Faspay
      */
-    public function submitForm(Request $request)
+    public function prepareCheckout(Request $request)
     {
         try {
-            // Validasi - ukuran max dikurangi ke 2MB karena sudah ada kompresi di frontend
+            Log::info('📥 PREPARE CHECKOUT START', [
+                'participants_count' => count($request->input('participants', [])),
+                'registration_type' => $request->input('registration_type'),
+                'session_id' => session()->getId(),
+            ]);
+
+            // ✅ VALIDASI INPUT
             $validated = $request->validate([
-                'name' => ['required', 'string', 'min:3', 'max:255'],
-                'company_name' => ['required', 'string', 'max:255'],
-                'phone' => ['required', 'string', 'regex:/^(\+?62|0)\d{8,}$/'],
-                'business_classification' => ['required', 'string', 'max:255'],
-                'business_type' => ['required', 'string', 'max:255'],
-                'sponsor_name' => ['required', 'string', 'max:255'],
-                'payment_proof' => ['required', 'file', 'mimes:jpeg,jpg,png', 'max:2048'], // Dikurangi ke 2MB
-            ], [
-                'name.required' => 'Nama lengkap wajib diisi.',
-                'name.min' => 'Nama lengkap minimal 3 karakter.',
-                'company_name.required' => 'Nama perusahaan wajib diisi.',
-                'phone.required' => 'Nomor telepon wajib diisi.',
-                'phone.regex' => 'Format nomor telepon tidak valid. Gunakan format: 0812... atau +6281...',
-                'business_classification.required' => 'Klasifikasi usaha wajib diisi.',
-                'business_type.required' => 'Barang/Jasa wajib diisi.',
-                'sponsor_name.required' => 'Nama sponsor yang mengundang wajib diisi.',
-                'payment_proof.required' => 'Bukti bayar wajib diupload.',
-                'payment_proof.mimes' => 'Bukti bayar harus berupa file gambar (jpeg, jpg, png).',
-                'payment_proof.max' => 'Ukuran file maksimal 2MB.',
+                'registration_type' => 'required|in:individual,group',
+                'participants' => 'required|array|min:1|max:5',
+                'participants.*.name' => 'required|string|max:255',
+                'participants.*.phone' => 'required|string',
+                'participants.*.club' => 'required|string',
+                'participants.*.club_manual' => 'nullable|string|max:255',
+                'participants.*.gender' => 'required|in:male,female',
+                'participants.*.domicile' => 'required|string',
+                'participants.*.birth_date' => 'required|date|before:2012-12-31',
+                'participants.*.shirt_size' => 'required|in:XS,S,M,L,XL,XXL,XXXL',
+                'participants.*.has_bow' => 'nullable|in:yes,no',
+                'participants.*.bow_main_category' => 'nullable|in:compound,recurve,traditional',
+                'participants.*.bow_category' => [
+                    'required',
+                    'string',
+                    function ($attribute, $value, $fail) {
+                        $validCategories = [
+                            // Compound
+                            'compound-target',
+                            'compound-hunting',
+                            // Recurve
+                            'recurve-wooden',
+                            'recurve-olympic',
+                            'recurve-hunting',
+                            'recurve-barebow',
+                            'recurve-recreational',
+                            // Traditional
+                            'traditional-horsebow',
+                            'traditional-jemparing',
+                        ];
+
+                        if (!in_array($value, $validCategories)) {
+                            $fail('Kategori busur tidak valid.');
+                        }
+                    },
+                ],
             ]);
 
-            // Upload file dengan kompresi
-            $paymentProofPath = null;
-            if ($request->hasFile('payment_proof')) {
-                $file = $request->file('payment_proof');
-                $filename = time() . '_' . uniqid() . '.jpg';
-                
-                // CARA 1: Tanpa Intervention Image (Simple & Fast)
-                // Sudah cukup karena kompresi di frontend sudah jalan
-                $paymentProofPath = $file->storeAs('payment_proofs', $filename, 'public');
+            Log::info('✅ VALIDATION PASSED');
 
-                /* 
-                // CARA 2: Dengan Intervention Image (Lebih Optimal)
-                // Uncomment jika sudah install: composer require intervention/image
-                
-                $image = Image::make($file)
-                    ->resize(1200, null, function ($constraint) {
-                        $constraint->aspectRatio();
-                        $constraint->upsize();
-                    })
-                    ->encode('jpg', 75); // Quality 75%
-                    
-                Storage::disk('public')->put('payment_proofs/' . $filename, (string) $image);
-                $paymentProofPath = 'payment_proofs/' . $filename;
-                */
-
-                Log::info('Payment proof uploaded', [
-                    'filename' => $filename,
-                    'path' => $paymentProofPath,
-                    'original_size' => $file->getSize(),
-                ]);
+            // ✅ VALIDASI MANUAL CLUB
+            foreach ($validated['participants'] as $index => $participant) {
+                if ($participant['club'] === 'other' && empty($participant['club_manual'])) {
+                    throw ValidationException::withMessages([
+                        "participants.{$index}.club_manual" => "Nama club wajib diisi jika memilih 'Lainnya'."
+                    ]);
+                }
             }
 
-            // Simpan data ke database
-            $registration = Registration::create([
-                'name' => $validated['name'],
-                'company_name' => $validated['company_name'],
-                'phone' => $validated['phone'],
-                'business_classification' => $validated['business_classification'],
-                'business_type' => $validated['business_type'],
-                'sponsor_name' => $validated['sponsor_name'],
-                'payment_proof' => $paymentProofPath,
-                'is_approved' => false,
-                'approved_at' => null,
-                'has_attended' => false,
-            ]);
+            // ✅ CLEAN & MAP DATA PESERTA
+            $preparedParticipants = [];
+            foreach ($validated['participants'] as $participant) {
+                $cleanPhone = $this->cleanPhoneNumber($participant['phone']);
 
-            Log::info('Registration created successfully', [
-                'registration_id' => $registration->id,
-                'unique_code' => $registration->unique_code,
-                'name' => $registration->name,
-            ]);
+                $clubName = $participant['club'] === 'other' && !empty($participant['club_manual'])
+                    ? $participant['club_manual']
+                    : $participant['club'];
 
-            // Generate QR Code (async untuk tidak memperlambat response)
-            try {
-                // Gunakan dispatch() bukan dispatchSync() agar tidak blocking
-                GenerateQr::dispatch($registration);
-            } catch (\Exception $e) {
-                Log::warning('QR generation failed', ['error' => $e->getMessage()]);
+                $parts = explode('-', $participant['bow_category']);
+                $mainCat = $parts[0];
+                $subCat = $parts[1] ?? null;
+
+                if (in_array($mainCat, ['compound', 'recurve'])) {
+                    $bowMainCategory = 'modern';
+                    $bowCategory = $mainCat;
+                } else {
+                    $bowMainCategory = 'traditional';
+                    $bowCategory = $subCat === 'jemparing' ? 'wooden' : 'horsebow';
+                }
+
+               $preparedParticipants[] = [
+    'name' => $participant['name'],
+    'phone' => $cleanPhone,
+    'email' => $participant['email'] ?? 'test@dummy.email', // ✅ tambahkan baris ini
+    'club' => $clubName,
+    'gender' => $participant['gender'],
+    'domicile' => $participant['domicile'],
+    'birth_date' => $participant['birth_date'],
+    'shirt_size' => $participant['shirt_size'],
+    'has_bow' => $participant['has_bow'] ?? 'no',
+    'bow_main_category' => $bowMainCategory,
+    'bow_category' => $bowCategory,
+];
+
             }
 
-            // Return response untuk modal sukses di frontend
-            return back()->with([
-                'success' => true,
-                'registration' => [
-                    'id' => $registration->id,
-                    'unique_code' => $registration->unique_code,
-                    'name' => $registration->name,
-                    'phone' => $registration->phone,
-                ]
+            // ✅ SIMPAN KE SESSION UNTUK PaymentController
+            session([
+                'checkout_registration_type' => $validated['registration_type'],
+                'checkout_participants' => $preparedParticipants,
+                'checkout_total_participants' => count($preparedParticipants),
             ]);
+
+            Log::info('✅ DATA STORED IN SESSION', [
+                'session_id' => session()->getId(),
+                'participants' => count($preparedParticipants),
+            ]);
+
+            // ✅ REDIRECT KE PAYMENT CHECKOUT (bukan langsung ke Faspay)
+            // PaymentController akan memanggil FaspayService untuk buat transaksi
+// ✅ KIRIM RESPONSE JSON AGAR FRONTEND BISA REDIRECT MANUAL
+return response()->json([
+    'success' => true,
+    'redirect_url' => route('payment.checkout'),
+]);
 
         } catch (ValidationException $e) {
-            Log::warning('Validation failed', [
-                'errors' => $e->errors(),
-            ]);
-
-            return back()
-                ->withErrors($e->errors())
-                ->withInput($request->except('payment_proof'));
+            Log::error('❌ VALIDATION ERROR', ['errors' => $e->errors()]);
+            throw $e;
 
         } catch (\Exception $e) {
-            Log::error('Registration submission failed', [
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
+            Log::error('❌ PREPARE CHECKOUT ERROR', [
+                'message' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
             ]);
 
             return back()
-                ->with('error', 'Terjadi kesalahan pada server. Silakan coba lagi.')
-                ->withInput($request->except('payment_proof'));
+                ->withErrors(['error' => 'Terjadi kesalahan: ' . $e->getMessage()])
+                ->withInput();
         }
     }
 
     /**
-     * Menampilkan halaman welcome.
+     * Utility: Membersihkan format nomor HP
      */
-    public function showWelcome()
+    private function cleanPhoneNumber(string $phone): string
     {
-        return Inertia::render('Registration/Seminar/Welcome');
+        $cleaned = preg_replace('/[^0-9]/', '', $phone);
+        if (substr($cleaned, 0, 2) === '62') {
+            return '0' . substr($cleaned, 2);
+        }
+        return $cleaned;
     }
 }

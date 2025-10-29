@@ -17,18 +17,37 @@ class Registration extends Model
      * @var array<int, string>
      */
     protected $fillable = [
+        'registration_type',
         'name',
         'phone',
-        'company_name',
-        'business_classification',  // Klasifikasi usaha dari form
-        'business_type',            // Barang/Jasa dari form
-        'sponsor_name',             // Sponsor yang mengundang dari form
-        'payment_proof',            // Path file bukti bayar
+        'club',
+        'gender',
+        'domicile',
+        'birth_date',
+        'shirt_size',
+        'has_bow',
+        'bow_main_category',
+        'bow_category',
         'unique_code',
         'is_approved',
         'approved_at',
+        // Faspay Payment fields
+        'order_id',
+        'trx_id',
+        'bill_no',
+        'payment_channel',
+        'payment_channel_name',
+        'redirect_url',
+        'amount',
+        'payment_status',
+        'paid_at',
+        'payment_expired_at',
+        'payment_response',
+        'payment_signature',
+        // Attendance fields
         'has_attended',
         'attended_at',
+        // WhatsApp fields
         'last_blasted_at',
         'last_successful_sent_at',
         'whatsapp_send_attempts',
@@ -67,16 +86,19 @@ class Registration extends Model
         return [
             'extras' => 'array',
             'approved_at' => 'datetime',
+            'paid_at' => 'datetime',
+            'payment_expired_at' => 'datetime',
             'last_blasted_at' => 'datetime',
             'last_successful_sent_at' => 'datetime',
             'attended_at' => 'datetime',
+            'birth_date' => 'date',
             'has_attended' => 'boolean',
             'is_approved' => 'boolean',
         ];
     }
 
     // ==================================================
-    // FUNGSI QR CODE TIDAK DIUBAH SAMA SEKALI
+    // QR CODE METHODS (TIDAK BERUBAH)
     // ==================================================
     protected function qrPath(): Attribute
     {
@@ -98,20 +120,10 @@ class Registration extends Model
             get: fn() => 'qr_codes/' . $this->unique_code . '.png'
         );
     }
-    // ==================================================
-    // AKHIR DARI FUNGSI QR CODE
-    // ==================================================
 
-    /**
-     * Get payment proof full path
-     */
-    protected function paymentProofPath(): Attribute
-    {
-        return Attribute::make(
-            get: fn() => $this->payment_proof ? asset('storage/' . $this->payment_proof) : null
-        );
-    }
-
+    // ==================================================
+    // WHATSAPP METHODS (TIDAK BERUBAH)
+    // ==================================================
     public function getMessageStatusAttribute()
     {
         return $this->getWhatsappDeliveryStatus();
@@ -162,22 +174,160 @@ class Registration extends Model
         return $code;
     }
 
-    /**
-     * Get business classification label
-     */
-    public function getBusinessClassificationLabelAttribute()
+    // ==================================================
+    // ATTRIBUTE GETTERS
+    // ==================================================
+    public function getRegistrationTypeLabelAttribute()
     {
-        return ucfirst($this->business_classification);
+        return $this->registration_type === 'individual' ? 'Individu' : 'Grup';
+    }
+
+    public function getBowMainCategoryLabelAttribute()
+    {
+        $labels = [
+            'modern' => 'Modern (Hunting)',
+            'traditional' => 'Traditional',
+        ];
+
+        return $labels[$this->bow_main_category] ?? '-';
+    }
+
+    public function getBowCategoryLabelAttribute()
+    {
+        $labels = [
+            'compound' => 'Compound Bow',
+            'recurve' => 'Recurve Bow',
+            'composite' => 'Composite Bow',
+            'wooden' => 'Wooden Bow',
+            'horsebow' => 'Horsebow',
+        ];
+
+        return $labels[$this->bow_category] ?? '-';
+    }
+
+    public function getGenderLabelAttribute()
+    {
+        return $this->gender === 'male' ? 'Laki-laki' : 'Perempuan';
+    }
+
+    public function getHasBowLabelAttribute()
+    {
+        if ($this->has_bow === null) {
+            return '-';
+        }
+        return $this->has_bow === 'yes' ? 'Ya' : 'Tidak';
     }
 
     /**
-     * Get business type label
+     * ✅ UPDATED: Payment Status Label untuk Faspay
      */
-    public function getBusinessTypeLabelAttribute()
+    public function getPaymentStatusLabelAttribute()
     {
-        return ucfirst($this->business_type);
+        $labels = [
+            'pending' => 'Menunggu Pembayaran',
+            'paid' => 'Sudah Dibayar',
+            'failed' => 'Gagal',
+            'expired' => 'Kadaluarsa',
+            'cancelled' => 'Dibatalkan',
+        ];
+
+        return $labels[$this->payment_status] ?? '-';
     }
 
+    /**
+     * ✅ UPDATED: Payment Status Color
+     */
+    public function getPaymentStatusColorAttribute()
+    {
+        $colors = [
+            'pending' => 'warning',
+            'paid' => 'success',
+            'failed' => 'danger',
+            'expired' => 'secondary',
+            'cancelled' => 'dark',
+        ];
+
+        return $colors[$this->payment_status] ?? 'secondary';
+    }
+
+    /**
+     * Check if registration is paid
+     */
+    public function isPaid()
+    {
+        return $this->payment_status === 'paid';
+    }
+
+    /**
+     * Check if payment is pending
+     */
+    public function isPaymentPending()
+    {
+        return $this->payment_status === 'pending';
+    }
+
+    /**
+     * Check if payment is expired
+     */
+    public function isPaymentExpired()
+    {
+        return $this->payment_status === 'expired' || 
+               ($this->payment_expired_at && $this->payment_expired_at->isPast());
+    }
+
+    /**
+     * Get payment channel name
+     */
+    public function getPaymentChannelNameAttribute()
+    {
+        $channels = config('faspay.channels', []);
+        
+        if (isset($channels[$this->payment_channel])) {
+            return $channels[$this->payment_channel]['name'];
+        }
+        
+        return $this->attributes['payment_channel_name'] ?? '-';
+    }
+
+    /**
+     * Get all participants (main + extras from JSON)
+     */
+    public function getAllParticipantsAttribute()
+    {
+        $participants = [
+            [
+                'name' => $this->name,
+                'phone' => $this->phone,
+                'club' => $this->club,
+                'gender' => $this->gender,
+                'domicile' => $this->domicile,
+                'birth_date' => $this->birth_date,
+                'shirt_size' => $this->shirt_size,
+            ]
+        ];
+
+        if ($this->registration_type === 'group' && !empty($this->extras)) {
+            $participants = array_merge($participants, $this->extras);
+        }
+
+        return $participants;
+    }
+
+    /**
+     * Get total participants count
+     */
+    public function getTotalParticipantsAttribute()
+    {
+        if ($this->registration_type === 'individual') {
+            return 1;
+        }
+
+        return 1 + (is_array($this->extras) ? count($this->extras) : 0);
+    }
+
+    // ==================================================
+    // RELATIONSHIPS
+    // ==================================================
     public function seat()
     {
         return $this->hasOne(Seat::class);
@@ -191,5 +341,15 @@ class Registration extends Model
     public function latestTwilioLog()
     {   
         return $this->hasOne(TwilioLog::class)->latestOfMany();
+    }
+
+    public function scores()
+    {
+        return $this->hasMany(PlayerScore::class);
+    }
+
+    public function endTotals()
+    {
+        return $this->hasMany(PlayerEndTotal::class);
     }
 }

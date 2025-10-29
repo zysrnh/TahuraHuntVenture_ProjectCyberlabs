@@ -5,11 +5,12 @@ namespace App\Filament\Admin\Resources;
 use App\Filament\Admin\Resources\RegistrationResource\Pages;
 use App\Jobs\SendQrToWhatsapp;
 use App\Models\Registration;
-use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Section as FormSection;
 use Filament\Forms\Components\Select;
-use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Radio;
 use Filament\Forms\Form;
 use Filament\Infolists\Components\IconEntry;
 use Filament\Infolists\Components\ImageEntry;
@@ -29,22 +30,19 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
-use Illuminate\Support\Facades\Storage;
-use App\Exports\RegistrationsExport;
-use Maatwebsite\Excel\Facades\Excel;
 
 class RegistrationResource extends Resource
 {
     protected static ?string $model = Registration::class;
     protected static ?string $navigationIcon = 'heroicon-s-clipboard-document-list';
-    protected static ?string $navigationLabel = 'Registrasi';
-    protected static ?string $pluralLabel = 'Registrasi';
+    protected static ?string $navigationLabel = 'Registrasi Panahan';
+    protected static ?string $pluralLabel = 'Registrasi Panahan';
 
     public static function form(Form $form): Form
     {
         return $form
             ->schema([
-                FormSection::make('Informasi Peserta')
+                FormSection::make('Data Peserta')
                     ->columns(2)
                     ->schema([
                         TextInput::make('name')
@@ -53,80 +51,180 @@ class RegistrationResource extends Resource
                             ->maxLength(255),
                         
                         TextInput::make('phone')
-                            ->label('Nomor Telepon (WhatsApp)')
+                            ->label('No WhatsApp')
                             ->tel()
                             ->required()
-                            ->placeholder('Contoh: 081234567890')
+                            ->placeholder('0812xxxxxxxx')
                             ->dehydrateStateUsing(function (?string $state): ?string {
                                 if (!$state) {
                                     return null;
                                 }
                                 $cleanedPhone = preg_replace('/[^0-9]/', '', $state);
                                 if (substr($cleanedPhone, 0, 2) === '62') {
-                                    return substr($cleanedPhone, 2);
-                                }
-                                if (substr($cleanedPhone, 0, 1) === '0') {
-                                    return substr($cleanedPhone, 1);
+                                    return '0' . substr($cleanedPhone, 2);
                                 }
                                 return $cleanedPhone;
                             }),
-                    ]),
-
-                FormSection::make('Informasi Perusahaan')
-                    ->columns(2)
-                    ->schema([
-                        TextInput::make('company_name')
-                            ->label('Nama Perusahaan/Brand')
+                        
+                        TextInput::make('club')
+                            ->label('Asal Club')
                             ->required()
                             ->maxLength(255),
                         
-                        Textarea::make('company_address')
-                            ->label('Alamat Perusahaan')
+                        Radio::make('gender')
+                            ->label('Jenis Kelamin')
+                            ->options([
+                                'male' => 'Laki-laki',
+                                'female' => 'Perempuan',
+                            ])
                             ->required()
-                            ->rows(3)
-                            ->columnSpanFull(),
+                            ->inline(),
+                        
+                        Select::make('domicile')
+                            ->label('Domisili')
+                            ->required()
+                            ->options([
+                                'Aceh' => 'Aceh',
+                                'Sumatera Utara' => 'Sumatera Utara',
+                                'Sumatera Barat' => 'Sumatera Barat',
+                                'Riau' => 'Riau',
+                                'Jambi' => 'Jambi',
+                                'Sumatera Selatan' => 'Sumatera Selatan',
+                                'Bengkulu' => 'Bengkulu',
+                                'Lampung' => 'Lampung',
+                                'Kepulauan Bangka Belitung' => 'Kepulauan Bangka Belitung',
+                                'Kepulauan Riau' => 'Kepulauan Riau',
+                                'DKI Jakarta' => 'DKI Jakarta',
+                                'Jawa Barat' => 'Jawa Barat',
+                                'Jawa Tengah' => 'Jawa Tengah',
+                                'DI Yogyakarta' => 'DI Yogyakarta',
+                                'Jawa Timur' => 'Jawa Timur',
+                                'Banten' => 'Banten',
+                                'Bali' => 'Bali',
+                                'Nusa Tenggara Barat' => 'Nusa Tenggara Barat',
+                                'Nusa Tenggara Timur' => 'Nusa Tenggara Timur',
+                                'Kalimantan Barat' => 'Kalimantan Barat',
+                                'Kalimantan Tengah' => 'Kalimantan Tengah',
+                                'Kalimantan Selatan' => 'Kalimantan Selatan',
+                                'Kalimantan Timur' => 'Kalimantan Timur',
+                                'Kalimantan Utara' => 'Kalimantan Utara',
+                                'Sulawesi Utara' => 'Sulawesi Utara',
+                                'Sulawesi Tengah' => 'Sulawesi Tengah',
+                                'Sulawesi Selatan' => 'Sulawesi Selatan',
+                                'Sulawesi Tenggara' => 'Sulawesi Tenggara',
+                                'Gorontalo' => 'Gorontalo',
+                                'Sulawesi Barat' => 'Sulawesi Barat',
+                                'Maluku' => 'Maluku',
+                                'Maluku Utara' => 'Maluku Utara',
+                                'Papua Barat' => 'Papua Barat',
+                                'Papua' => 'Papua',
+                            ])
+                            ->searchable(),
+                        
+                        DatePicker::make('birth_date')
+                            ->label('Tanggal Lahir')
+                            ->required()
+                            ->maxDate('2012-12-31')
+                            ->displayFormat('d/m/Y')
+                            ->native(false),
+                        
+                        Select::make('shirt_size')
+                            ->label('Ukuran Baju')
+                            ->required()
+                            ->options([
+                                'S' => 'S',
+                                'M' => 'M',
+                                'L' => 'L',
+                                'XL' => 'XL',
+                                'XXL' => 'XXL',
+                                'XXXL' => 'XXXL',
+                            ]),
                     ]),
 
-                FormSection::make('Klasifikasi Usaha')
+                FormSection::make('Data Busur')
                     ->columns(2)
                     ->schema([
-                        Select::make('business_classification')
-                            ->label('Klasifikasi Usaha')
-                            ->required()
+                        Radio::make('has_bow')
+                            ->label('Apakah Membawa Busur?')
                             ->options([
-                                'umkm' => 'UMKM',
-                                'menengah' => 'Menengah',
-                                'besar' => 'Besar',
-                            ]),
+                                'yes' => 'Ya',
+                                'no' => 'Tidak',
+                            ])
+                            ->inline()
+                            ->reactive()
+                            ->default('no'),
                         
-                        Select::make('business_type')
-                            ->label('Tipe Barang/Jasa')
-                            ->required()
+                        Radio::make('bow_main_category')
+                            ->label('Kategori Utama Busur')
                             ->options([
-                                'barang' => 'Barang',
-                                'jasa' => 'Jasa',
-                            ]),
+                                'modern' => 'Modern (Compound/Recurve)',
+                                'traditional' => 'Traditional',
+                            ])
+                            ->inline()
+                            ->reactive()
+                            ->nullable()
+                            ->visible(fn ($get) => $get('has_bow') === 'yes'),
+                        
+                        Radio::make('bow_category')
+                            ->label('Sub-Kategori Busur')
+                            ->options(function ($get) {
+                                $mainCategory = $get('bow_main_category');
+                                
+                                if ($mainCategory === 'modern') {
+                                    return [
+                                        'compound' => 'Compound Bow',
+                                        'recurve' => 'Recurve Bow',
+                                    ];
+                                }
+                                
+                                if ($mainCategory === 'traditional') {
+                                    return [
+                                        'horsebow' => 'Horsebow',
+                                        'wooden' => 'Wooden/Jemparing',
+                                    ];
+                                }
+                                
+                                return [];
+                            })
+                            ->inline()
+                            ->nullable()
+                            ->visible(fn ($get) => $get('has_bow') === 'yes' && $get('bow_main_category') !== null),
                     ]),
 
-                FormSection::make('Informasi Sponsor')
+                FormSection::make('Data Pembayaran')
+                    ->columns(2)
                     ->schema([
-                        TextInput::make('sponsor_name')
-                            ->label('Sponsor Yang Mengundang')
+                        TextInput::make('order_id')
+                            ->label('Order ID')
+                            ->disabled()
+                            ->dehydrated(false)
+                            ->visible(fn ($record) => $record !== null),
+                        
+                        TextInput::make('amount')
+                            ->label('Jumlah Pembayaran')
+                            ->numeric()
+                            ->prefix('Rp')
+                            ->default(150000)
+                            ->required(),
+                        
+                        Select::make('payment_status')
+                            ->label('Status Pembayaran')
+                            ->options([
+                                'pending' => 'Menunggu Pembayaran',
+                                'paid' => 'Sudah Dibayar',
+                                'failed' => 'Gagal',
+                                'expired' => 'Kadaluarsa',
+                                'cancelled' => 'Dibatalkan',
+                            ])
+                            ->default('pending')
                             ->required()
-                            ->maxLength(255),
-                    ]),
-
-                FormSection::make('Bukti Pembayaran')
-                    ->schema([
-                        FileUpload::make('payment_proof')
-                            ->label('Bukti Bayar')
-                            ->image()
-                            ->directory('payment-proofs')
-                            ->visibility('public')
-                            ->maxSize(5120)
-                            ->acceptedFileTypes(['image/png', 'image/jpeg', 'image/jpg'])
-                            ->helperText('Format: PNG, JPG, JPEG (Max 5MB)')
-                            ->imagePreviewHeight('250'),
+                            ->reactive(),
+                        
+                        DateTimePicker::make('paid_at')
+                            ->label('Tanggal Pembayaran')
+                            ->displayFormat('d/m/Y H:i')
+                            ->native(false)
+                            ->visible(fn ($get) => $get('payment_status') === 'paid'),
                     ]),
             ]);
     }
@@ -135,14 +233,16 @@ class RegistrationResource extends Resource
     {
         return $table
             ->columns([
-                TextColumn::make('name')
-                    ->label('Nama')
+                TextColumn::make('unique_code')
+                    ->label('Kode Unik')
                     ->searchable()
                     ->sortable()
-                    ->wrap(),
+                    ->badge()
+                    ->color('primary')
+                    ->copyable(),
 
-                TextColumn::make('company_name')
-                    ->label('Nama Perusahaan')
+                TextColumn::make('name')
+                    ->label('Nama Peserta')
                     ->searchable()
                     ->sortable()
                     ->wrap(),
@@ -151,50 +251,62 @@ class RegistrationResource extends Resource
                     ->label('No WhatsApp')
                     ->searchable()
                     ->copyable()
-                    ->copyMessage('Nomor berhasil disalin'),
+                    ->copyMessage('Nomor berhasil disalin')
+                    ->toggleable(),
 
-                TextColumn::make('business_classification')
-                    ->label('Klasifikasi Usaha')
+                TextColumn::make('payment_status')
+                    ->label('Status Bayar')
                     ->badge()
-                    ->color(fn(string $state): string => match ($state) {
-                        'umkm' => 'warning',
-                        'menengah' => 'info',
-                        'besar' => 'success',
+                    ->color(fn(?string $state): string => match ($state) {
+                        'paid' => 'success',
+                        'pending' => 'warning',
+                        'failed' => 'danger',
+                        'expired' => 'gray',
+                        'cancelled' => 'secondary',
                         default => 'gray',
                     })
-                    ->formatStateUsing(fn(string $state): string => match ($state) {
-                        'umkm' => 'UMKM',
-                        'menengah' => 'Menengah',
-                        'besar' => 'Besar',
-                        default => ucfirst($state),
+                    ->formatStateUsing(fn(?string $state): string => match ($state) {
+                        'paid' => 'Lunas',
+                        'pending' => 'Pending',
+                        'failed' => 'Gagal',
+                        'expired' => 'Expired',
+                        'cancelled' => 'Batal',
+                        default => '-',
                     })
-                    ->searchable()
                     ->sortable(),
 
-                TextColumn::make('business_type')
-                    ->label('Barang/Jasa')
+
+                TextColumn::make('bow_category')
+                    ->label('Kategori Busur')
                     ->badge()
-                    ->color(fn(string $state): string => match ($state) {
-                        'barang' => 'success',
-                        'jasa' => 'info',
+                    ->color(fn(?string $state): string => match ($state) {
+                        'compound' => 'info',
+                        'recurve' => 'success',
+                        'horsebow' => 'warning',
+                        'wooden' => 'danger',
                         default => 'gray',
                     })
-                    ->formatStateUsing(fn(string $state): string => match ($state) {
-                        'barang' => 'Barang',
-                        'jasa' => 'Jasa',
-                        default => ucfirst($state),
+                    ->formatStateUsing(fn(?string $state): string => match ($state) {
+                        'compound' => 'Compound',
+                        'recurve' => 'Recurve',
+                        'horsebow' => 'Horsebow',
+                        'wooden' => 'Wooden/Jemparing',
+                        default => '-',
                     })
-                    ->searchable()
-                    ->sortable(),
+                    ->sortable()
+                    ->toggleable(),
 
-                TextColumn::make('sponsor_name')
-                    ->label('Sponsor Yang Mengundang')
+                TextColumn::make('club')
+                    ->label('Club')
                     ->searchable()
                     ->sortable()
-                    ->wrap(),
+                    ->wrap()
+                    ->limit(30)
+                    ->toggleable()
+                    ->toggledHiddenByDefault(),
 
                 IconColumn::make('is_approved')
-                    ->label('Status')
+                    ->label('Status QR')
                     ->boolean()
                     ->trueIcon('heroicon-o-check-circle')
                     ->falseIcon('heroicon-o-clock')
@@ -214,38 +326,7 @@ class RegistrationResource extends Resource
                     ->falseIcon('heroicon-o-x-circle')
                     ->trueColor('success')
                     ->falseColor('danger')
-                    ->sortable()
-                    ->action(
-                        Action::make('toggle_attendance')
-                            ->label(fn (Registration $record): string => 
-                                $record->has_attended ? 'Batalkan Kehadiran' : 'Tandai Hadir'
-                            )
-                            ->requiresConfirmation()
-                            ->modalHeading(fn (Registration $record): string => 
-                                $record->has_attended ? 'Batalkan Kehadiran?' : 'Tandai Hadir?'
-                            )
-                            ->modalDescription(fn (Registration $record): string => 
-                                $record->has_attended 
-                                    ? "Batalkan kehadiran untuk {$record->name}?" 
-                                    : "Tandai {$record->name} sebagai hadir?"
-                            )
-                            ->action(function (Registration $record) {
-                                $record->update([
-                                    'has_attended' => !$record->has_attended,
-                                    'attended_at' => !$record->has_attended ? now() : null,
-                                ]);
-
-                                Notification::make()
-                                    ->title('Kehadiran Diperbarui')
-                                    ->body(
-                                        $record->has_attended 
-                                            ? "{$record->name} berhasil ditandai hadir." 
-                                            : "Kehadiran {$record->name} berhasil dibatalkan."
-                                    )
-                                    ->success()
-                                    ->send();
-                            })
-                    ),
+                    ->sortable(),
 
                 TextColumn::make('created_at')
                     ->label('Tgl Daftar')
@@ -256,23 +337,27 @@ class RegistrationResource extends Resource
             ])
             ->defaultSort('created_at', 'desc')
             ->filters([
-                SelectFilter::make('business_type')
-                    ->label('Tipe')
+                SelectFilter::make('payment_status')
+                    ->label('Status Pembayaran')
                     ->options([
-                        'barang' => 'Barang',
-                        'jasa' => 'Jasa',
+                        'pending' => 'Menunggu Pembayaran',
+                        'paid' => 'Sudah Dibayar',
+                        'failed' => 'Gagal',
+                        'expired' => 'Kadaluarsa',
+                        'cancelled' => 'Dibatalkan',
                     ]),
-                
-                SelectFilter::make('business_classification')
-                    ->label('Klasifikasi Usaha')
+
+                SelectFilter::make('bow_category')
+                    ->label('Kategori Busur')
                     ->options([
-                        'umkm' => 'UMKM',
-                        'menengah' => 'Menengah',
-                        'besar' => 'Besar',
+                        'compound' => 'Compound',
+                        'recurve' => 'Recurve',
+                        'horsebow' => 'Horsebow',
+                        'wooden' => 'Wooden/Jemparing',
                     ]),
 
                 TernaryFilter::make('is_approved')
-                    ->label('Status Pengiriman QR')
+                    ->label('Status QR')
                     ->placeholder('Semua')
                     ->trueLabel('Sudah Dikirim')
                     ->falseLabel('Belum Dikirim'),
@@ -297,361 +382,235 @@ class RegistrationResource extends Resource
                                         ->label('Kode Unik')
                                         ->badge()
                                         ->color('primary')
-                                        ->copyable()
-                                        ->copyMessage('Kode berhasil disalin'),
-                                    TextEntry::make('name')->label('Nama Lengkap'),
+                                        ->copyable(),
+                                    TextEntry::make('name')
+                                        ->label('Nama Lengkap'),
                                     TextEntry::make('phone')
-                                        ->label('Nomor Telepon (WhatsApp)')
-                                        ->formatStateUsing(fn (string $state): string => '+62' . $state)
-                                        ->copyable()
-                                        ->copyMessage('Nomor berhasil disalin'),
+                                        ->label('No WhatsApp')
+                                        ->copyable(),
+                                    TextEntry::make('club')
+                                        ->label('Asal Club'),
+                                    TextEntry::make('gender_label')
+                                        ->label('Jenis Kelamin'),
+                                    TextEntry::make('domicile')
+                                        ->label('Domisili'),
+                                    TextEntry::make('birth_date')
+                                        ->label('Tanggal Lahir')
+                                        ->date('d F Y'),
+                                    TextEntry::make('shirt_size')
+                                        ->label('Ukuran Baju')
+                                        ->badge(),
                                 ]),
                             
-                            InfoListSection::make('Informasi Perusahaan')
+                            InfoListSection::make('Informasi Busur')
                                 ->columns(2)
                                 ->schema([
-                                    TextEntry::make('company_name')->label('Nama Perusahaan/Brand'),
-                                    TextEntry::make('company_address')
-                                        ->label('Alamat Perusahaan')
-                                        ->columnSpanFull()
-                                        ->default('Tidak ada alamat'),
-                                ]),
-                            
-                            InfoListSection::make('Klasifikasi Usaha')
+                                    TextEntry::make('has_bow_label')
+                                        ->label('Membawa Busur'),
+                                    TextEntry::make('bow_main_category')
+                                        ->label('Kategori Utama')
+                                        ->formatStateUsing(fn(?string $state): string => match ($state) {
+                                            'modern' => 'Modern (Compound/Recurve)',
+                                            'traditional' => 'Traditional',
+                                            default => '-',
+                                        })
+                                        ->badge(),
+                                    TextEntry::make('bow_category')
+                                        ->label('Sub-Kategori')
+                                        ->formatStateUsing(fn(?string $state): string => match ($state) {
+                                            'compound' => 'Compound',
+                                            'recurve' => 'Recurve',
+                                            'horsebow' => 'Horsebow',
+                                            'wooden' => 'Wooden/Jemparing',
+                                            default => '-',
+                                        })
+                                        ->badge()
+                                        ->color(fn(?string $state): string => match ($state) {
+                                            'compound' => 'info',
+                                            'recurve' => 'success',
+                                            'horsebow' => 'warning',
+                                            'wooden' => 'danger',
+                                            default => 'gray',
+                                        }),
+                                ])
+                                ->visible(fn (Registration $record) => $record->has_bow === 'yes'),
+
+                            InfoListSection::make('Informasi Pembayaran')
                                 ->columns(2)
                                 ->schema([
-                                    TextEntry::make('business_classification')
-                                        ->label('Klasifikasi Usaha')
+                                    TextEntry::make('order_id')
+                                        ->label('Order ID')
+                                        ->default('-'),
+                                    TextEntry::make('amount')
+                                        ->label('Jumlah')
+                                        ->money('IDR'),
+                                    TextEntry::make('payment_status_label')
+                                        ->label('Status Pembayaran')
                                         ->badge()
-                                        ->color(fn (string $state): string => match ($state) {
-                                            'umkm' => 'warning',
-                                            'menengah' => 'info',
-                                            'besar' => 'success',
-                                            default => 'gray',
-                                        })
-                                        ->formatStateUsing(fn (string $state): string => match ($state) {
-                                            'umkm' => 'UMKM',
-                                            'menengah' => 'Menengah',
-                                            'besar' => 'Besar',
-                                            default => ucfirst($state),
-                                        }),
-                                    TextEntry::make('business_type')
-                                        ->label('Tipe Barang/Jasa')
-                                        ->badge()
-                                        ->color(fn (string $state): string => match ($state) {
-                                            'barang' => 'success',
-                                            'jasa' => 'info',
-                                            default => 'gray',
-                                        })
-                                        ->formatStateUsing(fn (string $state): string => match ($state) {
-                                            'barang' => 'Barang',
-                                            'jasa' => 'Jasa',
-                                            default => ucfirst($state),
-                                        }),
+                                        ->color(fn (Registration $record): string => $record->payment_status_color),
+                                    TextEntry::make('paid_at')
+                                        ->label('Dibayar Pada')
+                                        ->dateTime('d M Y, H:i')
+                                        ->default('Belum dibayar'),
                                 ]),
                             
-                            InfoListSection::make('Informasi Sponsor')
-                                ->schema([
-                                    TextEntry::make('sponsor_name')
-                                        ->label('Sponsor Yang Mengundang'),
-                                ]),
-                            
-                            InfoListSection::make('Bukti Pembayaran')
-                                ->schema([
-                                    ImageEntry::make('payment_proof')
-                                        ->label('Bukti Bayar')
-                                        ->height(400)
-                                        ->disk('public')
-                                        ->visible(fn (Registration $record) => !empty($record->payment_proof)),
-                                    
-                                    TextEntry::make('payment_status')
-                                        ->label('Status Bukti Bayar')
-                                        ->default('Belum ada bukti pembayaran')
-                                        ->badge()
-                                        ->color('danger')
-                                        ->visible(fn (Registration $record) => empty($record->payment_proof)),
-                                ]),
-                            
-                            InfoListSection::make('QR Code Pendaftaran')
-                                ->description('QR Code ini sudah di-generate saat pendaftaran')
+                            InfoListSection::make('QR Code')
                                 ->schema([
                                     ImageEntry::make('qr_full_path')
                                         ->label('QR Code')
-                                        ->height(300)
-                                        ->visible(fn (Registration $record) => !empty($record->unique_code)),
-                                    
-                                    TextEntry::make('qr_status')
-                                        ->label('Status QR')
-                                        ->default('QR Code belum tersedia')
-                                        ->badge()
-                                        ->color('danger')
-                                        ->visible(fn (Registration $record) => empty($record->unique_code)),
+                                        ->height(300),
                                 ]),
                             
-                            InfoListSection::make('Status Pengiriman QR')
+                            InfoListSection::make('Status')
                                 ->columns(2)
                                 ->schema([
                                     IconEntry::make('is_approved')
-                                        ->label('Status Pengiriman')
-                                        ->boolean()
-                                        ->trueIcon('heroicon-o-check-circle')
-                                        ->falseIcon('heroicon-o-clock')
-                                        ->trueColor('success')
-                                        ->falseColor('warning'),
+                                        ->label('Status Pengiriman QR')
+                                        ->boolean(),
                                     TextEntry::make('approved_at')
                                         ->label('Dikirim Pada')
                                         ->dateTime('d M Y, H:i')
-                                        ->timezone('Asia/Jakarta')
                                         ->default('Belum dikirim'),
-                                ]),
-                            
-                            InfoListSection::make('Status Kehadiran')
-                                ->columns(2)
-                                ->schema([
                                     IconEntry::make('has_attended')
                                         ->label('Status Kehadiran')
                                         ->boolean(),
                                     TextEntry::make('attended_at')
                                         ->label('Hadir Pada')
                                         ->dateTime('d M Y, H:i')
-                                        ->timezone('Asia/Jakarta')
                                         ->default('Belum hadir'),
                                 ]),
-
-                            InfoListSection::make('Informasi Tambahan')
-                                ->columns(2)
-                                ->schema([
-                                    TextEntry::make('created_at')
-                                        ->label('Tanggal Registrasi')
-                                        ->dateTime('d M Y, H:i')
-                                        ->timezone('Asia/Jakarta'),
-                                    TextEntry::make('updated_at')
-                                        ->label('Terakhir Diupdate')
-                                        ->dateTime('d M Y, H:i')
-                                        ->timezone('Asia/Jakarta'),
-                                ])
                         ]),
                     
-                    Tables\Actions\EditAction::make()->label('Edit'),
+                    Tables\Actions\EditAction::make(),
                     
-                    Action::make('toggle_attendance')
-                        ->label(fn (Registration $record): string => 
-                            $record->has_attended ? 'Batalkan Kehadiran' : 'Tandai Hadir'
-                        )
-                        ->icon(fn (Registration $record): string => 
-                            $record->has_attended ? 'heroicon-o-x-circle' : 'heroicon-o-check-circle'
-                        )
-                        ->color(fn (Registration $record): string => 
-                            $record->has_attended ? 'danger' : 'success'
-                        )
+                    Action::make('view_qr')
+                        ->label('Lihat QR')
+                        ->icon('heroicon-o-qr-code')
+                        ->color('info')
+                        ->url(fn (Registration $record) => asset($record->qr_path))
+                        ->openUrlInNewTab(),
+                    
+                    Action::make('mark_as_paid')
+                        ->label('Tandai Lunas')
+                        ->icon('heroicon-o-banknotes')
+                        ->color('success')
                         ->requiresConfirmation()
-                        ->modalHeading(fn (Registration $record): string => 
-                            $record->has_attended ? 'Batalkan Kehadiran?' : 'Tandai Hadir?'
-                        )
-                        ->modalDescription(fn (Registration $record): string => 
-                            $record->has_attended 
-                                ? "Batalkan kehadiran untuk {$record->name}?" 
-                                : "Tandai {$record->name} sebagai hadir secara manual?"
-                        )
+                        ->modalHeading('Konfirmasi Pembayaran')
+                        ->modalDescription(fn (Registration $record) => "Tandai pembayaran {$record->name} sebagai lunas?")
+                        ->modalSubmitActionLabel('Ya, Tandai Lunas')
                         ->action(function (Registration $record) {
                             $record->update([
-                                'has_attended' => !$record->has_attended,
-                                'attended_at' => !$record->has_attended ? now() : null,
+                                'payment_status' => 'paid',
+                                'paid_at' => now(),
                             ]);
-
+                            
                             Notification::make()
-                                ->title('Kehadiran Diperbarui')
-                                ->body(
-                                    $record->has_attended 
-                                        ? "{$record->name} berhasil ditandai hadir." 
-                                        : "Kehadiran {$record->name} berhasil dibatalkan."
-                                )
+                                ->title('Pembayaran Berhasil Dikonfirmasi')
+                                ->body("Pembayaran {$record->name} telah ditandai lunas")
                                 ->success()
                                 ->send();
-                        }),
-                    
-                    Action::make('preview_payment')
-                        ->label('Preview Bukti Bayar')
-                        ->icon('heroicon-o-photo')
-                        ->color('info')
-                        ->url(fn(Registration $record) => $record->payment_proof_path)
-                        ->openUrlInNewTab()
-                        ->visible(fn (Registration $record) => !empty($record->payment_proof)),
-                    
-                    Action::make('preview_qr')
-                        ->label('Preview QR Code')
-                        ->icon('heroicon-s-qr-code')
-                        ->color('info')
-                        ->url(fn(Registration $record) => $record->qr_path)
-                        ->openUrlInNewTab()
-                        ->visible(fn (Registration $record) => !empty($record->qr_path)),
+                        })
+                        ->visible(fn (Registration $record) => $record->payment_status !== 'paid'),
                     
                     Action::make('send_qr')
-                        ->label('Kirim QR ke WhatsApp')
+                        ->label('Kirim QR')
                         ->icon('heroicon-o-paper-airplane')
                         ->color('success')
                         ->requiresConfirmation()
                         ->modalHeading('Kirim QR Code')
-                        ->modalDescription('Kirim QR code yang sudah ada ke WhatsApp pendaftar?')
+                        ->modalDescription(fn (Registration $record) => "Kirim QR code ke {$record->phone}?")
+                        ->modalSubmitActionLabel('Ya, Kirim')
                         ->action(function (Registration $record) {
-                            if (empty($record->qr_path)) {
-                                Notification::make()
-                                    ->title('Gagal Mengirim')
-                                    ->body("QR code untuk {$record->name} belum tersedia.")
-                                    ->danger()
-                                    ->send();
-                                return;
-                            }
-
-                            if (!$record->phone) {
-                                Notification::make()
-                                    ->title('Gagal Mengirim')
-                                    ->body("Pendaftar {$record->name} tidak memiliki nomor WhatsApp.")
-                                    ->warning()
-                                    ->send();
-                                return;
-                            }
-
                             $record->update([
                                 'is_approved' => true,
                                 'approved_at' => now(),
                             ]);
-
                             SendQrToWhatsapp::dispatch($record);
                             
                             Notification::make()
                                 ->title('QR Sedang Dikirim')
-                                ->body("QR code untuk {$record->name} sedang dikirim ke WhatsApp.")
+                                ->body("QR code untuk {$record->name} sedang dikirim ke WhatsApp")
                                 ->success()
                                 ->send();
                         })
-                        ->visible(fn (Registration $record) => !$record->is_approved && !empty($record->qr_path)),
+                        ->visible(fn (Registration $record) => !$record->is_approved && $record->payment_status === 'paid'),
                     
-                    Action::make('resend_qr')
-                        ->label('Kirim Ulang QR')
-                        ->icon('heroicon-o-arrow-path')
-                        ->color('warning')
+                    Action::make('approve_attendance')
+                        ->label('Approve Kehadiran')
+                        ->icon('heroicon-o-check-badge')
+                        ->color('success')
                         ->requiresConfirmation()
-                        ->modalHeading('Kirim Ulang QR Code')
-                        ->modalDescription('Kirim ulang QR code ke WhatsApp pendaftar?')
+                        ->modalHeading('Approve Kehadiran Peserta')
+                        ->modalDescription(fn (Registration $record) => "Apakah Anda yakin ingin approve kehadiran {$record->name}?")
+                        ->modalSubmitActionLabel('Ya, Approve')
+                        ->modalIcon('heroicon-o-check-circle')
                         ->action(function (Registration $record) {
-                            if (empty($record->qr_path)) {
-                                Notification::make()
-                                    ->title('Gagal Mengirim')
-                                    ->body("QR code untuk {$record->name} belum tersedia.")
-                                    ->danger()
-                                    ->send();
-                                return;
-                            }
-
-                            if (!$record->phone) {
-                                Notification::make()
-                                    ->title('Gagal Mengirim')
-                                    ->body("Pendaftar {$record->name} tidak memiliki nomor WhatsApp.")
-                                    ->warning()
-                                    ->send();
-                                return;
-                            }
-
-                            SendQrToWhatsapp::dispatch($record);
+                            $record->update([
+                                'has_attended' => true,
+                                'attended_at' => now(),
+                            ]);
                             
                             Notification::make()
-                                ->title('QR Sedang Dikirim Ulang')
-                                ->body("QR code untuk {$record->name} sedang dikirim ulang.")
+                                ->title('Kehadiran Berhasil Diapprove')
+                                ->body("{$record->name} telah hadir pada " . now()->format('d M Y H:i'))
                                 ->success()
+                                ->duration(5000)
                                 ->send();
                         })
-                        ->visible(fn (Registration $record) => $record->is_approved && !empty($record->qr_path)),
+                        ->visible(fn (Registration $record) => !$record->has_attended),
                     
-                    Tables\Actions\DeleteAction::make()->label('Pindahkan ke Sampah'),
-                    Tables\Actions\RestoreAction::make(),
-                    Tables\Actions\ForceDeleteAction::make()->label('Hapus Permanen'),
-                ])
-            ])
-            ->headerActions([
-                Action::make('export_all')
-                    ->label('Export Semua Data')
-                    ->icon('heroicon-o-arrow-down-tray')
-                    ->color('success')
-                    ->action(function () {
-                        $records = Registration::with(['seat'])
-                            ->orderBy('created_at', 'desc')
-                            ->get();
-                        
-                        $filename = 'registrasi_semua_' . now()->format('Y-m-d_His') . '.xlsx';
-                        
-                        return Excel::download(
-                            new RegistrationsExport($records),
-                            $filename
-                        );
-                    }),
-            ])
-            ->bulkActions([
-                Tables\Actions\BulkActionGroup::make([
-                    BulkAction::make('export_excel')
-                        ->label('Export ke Excel')
-                        ->icon('heroicon-o-arrow-down-tray')
-                        ->color('success')
-                        ->action(function (Collection $records) {
-                            $filename = 'registrasi_' . now()->format('Y-m-d_His') . '.xlsx';
-                            
-                            return Excel::download(
-                                new RegistrationsExport($records),
-                                $filename
-                            );
-                        })
-                        ->deselectRecordsAfterCompletion(),
-
-                    BulkAction::make('mark_attended_bulk')
-                        ->label('Tandai Hadir')
-                        ->icon('heroicon-o-check-circle')
-                        ->color('success')
-                        ->requiresConfirmation()
-                        ->modalHeading('Tandai Hadir Massal')
-                        ->modalDescription('Tandai semua pendaftar terpilih sebagai hadir?')
-                        ->action(function (Collection $records) {
-                            $marked = 0;
-                            
-                            $records->each(function (Registration $record) use (&$marked) {
-                                if (!$record->has_attended) {
-                                    $record->update([
-                                        'has_attended' => true,
-                                        'attended_at' => now(),
-                                    ]);
-                                    $marked++;
-                                }
-                            });
-
-                            Notification::make()
-                                ->title('Kehadiran Diperbarui')
-                                ->body("{$marked} pendaftar berhasil ditandai hadir.")
-                                ->success()
-                                ->send();
-                        }),
-
-                    BulkAction::make('cancel_attended_bulk')
+                    Action::make('cancel_attendance')
                         ->label('Batalkan Kehadiran')
                         ->icon('heroicon-o-x-circle')
                         ->color('danger')
                         ->requiresConfirmation()
-                        ->modalHeading('Batalkan Kehadiran Massal')
-                        ->modalDescription('Batalkan kehadiran untuk semua pendaftar terpilih?')
-                        ->action(function (Collection $records) {
-                            $cancelled = 0;
+                        ->modalHeading('Batalkan Kehadiran Peserta')
+                        ->modalDescription(fn (Registration $record) => "Apakah Anda yakin ingin membatalkan kehadiran {$record->name}?")
+                        ->modalSubmitActionLabel('Ya, Batalkan')
+                        ->modalIcon('heroicon-o-exclamation-triangle')
+                        ->action(function (Registration $record) {
+                            $record->update([
+                                'has_attended' => false,
+                                'attended_at' => null,
+                            ]);
                             
-                            $records->each(function (Registration $record) use (&$cancelled) {
-                                if ($record->has_attended) {
-                                    $record->update([
-                                        'has_attended' => false,
-                                        'attended_at' => null,
-                                    ]);
-                                    $cancelled++;
-                                }
-                            });
-
                             Notification::make()
                                 ->title('Kehadiran Dibatalkan')
-                                ->body("{$cancelled} kehadiran berhasil dibatalkan.")
+                                ->body("Kehadiran {$record->name} telah dibatalkan")
+                                ->warning()
+                                ->duration(5000)
+                                ->send();
+                        })
+                        ->visible(fn (Registration $record) => $record->has_attended),
+                    
+                    Tables\Actions\DeleteAction::make(),
+                ])
+                    ->label('Aksi')
+                    ->icon('heroicon-m-ellipsis-vertical')
+                    ->size('sm')
+                    ->color('gray')
+                    ->button(),
+            ])
+            ->bulkActions([
+                Tables\Actions\BulkActionGroup::make([
+                    BulkAction::make('mark_as_paid_bulk')
+                        ->label('Tandai Lunas')
+                        ->icon('heroicon-o-banknotes')
+                        ->color('success')
+                        ->requiresConfirmation()
+                        ->action(function (Collection $records) {
+                            $updated = 0;
+                            $records->each(function (Registration $record) use (&$updated) {
+                                if ($record->payment_status !== 'paid') {
+                                    $record->update([
+                                        'payment_status' => 'paid',
+                                        'paid_at' => now(),
+                                    ]);
+                                    $updated++;
+                                }
+                            });
+                            Notification::make()
+                                ->title("{$updated} pembayaran berhasil dikonfirmasi")
                                 ->success()
                                 ->send();
                         }),
@@ -660,65 +619,48 @@ class RegistrationResource extends Resource
                         ->label('Kirim QR ke WhatsApp')
                         ->icon('heroicon-o-paper-airplane')
                         ->color('success')
-                        ->requiresConfirmation()
-                        ->modalHeading('Kirim QR Code')
-                        ->modalDescription('Kirim QR code pendaftar terpilih ke WhatsApp mereka?')
                         ->action(function (Collection $records) {
                             $sent = 0;
-                            $failed = 0;
-                            $noQr = 0;
-                            $noPhone = 0;
-                            
-                            $records->each(function (Registration $record) use (&$sent, &$failed, &$noQr, &$noPhone) {
-                                if ($record->is_approved) {
-                                    return;
-                                }
-
-                                if (empty($record->qr_path)) {
-                                    $noQr++;
-                                    return;
-                                }
-
-                                if (!$record->phone) {
-                                    $noPhone++;
-                                    return;
-                                }
-
-                                try {
-                                    $record->update([
-                                        'is_approved' => true,
-                                        'approved_at' => now(),
-                                    ]);
-
+                            $records->each(function (Registration $record) use (&$sent) {
+                                if (!$record->is_approved && $record->payment_status === 'paid') {
+                                    $record->update(['is_approved' => true, 'approved_at' => now()]);
                                     SendQrToWhatsapp::dispatch($record);
                                     $sent++;
-                                } catch (\Exception $e) {
-                                    $failed++;
                                 }
                             });
-                            
-                            $message = "{$sent} QR code sedang dikirim.";
-                            if ($noQr > 0) $message .= " {$noQr} QR belum tersedia.";
-                            if ($noPhone > 0) $message .= " {$noPhone} tanpa nomor WhatsApp.";
-                            if ($failed > 0) $message .= " {$failed} gagal.";
-
                             Notification::make()
-                                ->title('Proses Pengiriman Selesai')
-                                ->body($message)
+                                ->title("{$sent} QR code sedang dikirim")
                                 ->success()
                                 ->send();
                         }),
 
-                    Tables\Actions\DeleteBulkAction::make()->label('Pindahkan ke Sampah'),
-                    Tables\Actions\ForceDeleteBulkAction::make()->label('Hapus Permanen'),
-                    Tables\Actions\RestoreBulkAction::make(),
+                    BulkAction::make('approve_attendance_bulk')
+                        ->label('Approve Kehadiran')
+                        ->icon('heroicon-o-check-badge')
+                        ->color('success')
+                        ->requiresConfirmation()
+                        ->modalHeading('Approve Kehadiran Massal')
+                        ->modalDescription('Approve kehadiran untuk semua peserta yang dipilih?')
+                        ->action(function (Collection $records) {
+                            $approved = 0;
+                            $records->each(function (Registration $record) use (&$approved) {
+                                if (!$record->has_attended) {
+                                    $record->update([
+                                        'has_attended' => true,
+                                        'attended_at' => now(),
+                                    ]);
+                                    $approved++;
+                                }
+                            });
+                            Notification::make()
+                                ->title("{$approved} kehadiran berhasil diapprove")
+                                ->success()
+                                ->send();
+                        }),
+
+                    Tables\Actions\DeleteBulkAction::make(),
                 ]),
             ]);
-    }
-
-    public static function getRelations(): array
-    {
-        return [];
     }
 
     public static function getPages(): array
@@ -732,19 +674,12 @@ class RegistrationResource extends Resource
 
     public static function getNavigationBadge(): ?string
     {
-        return static::getModel()::where('is_approved', false)->count() ?: null;
-    }
-
-    public static function getNavigationBadgeColor(): ?string
-    {
-        return 'warning';
+        $unpaidCount = static::getModel()::where('payment_status', '!=', 'paid')->count();
+        return $unpaidCount > 0 ? (string) $unpaidCount : null;
     }
 
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()
-            ->withoutGlobalScopes([
-                SoftDeletingScope::class,
-            ]);
+        return parent::getEloquentQuery()->withoutGlobalScopes([SoftDeletingScope::class]);
     }
 }
