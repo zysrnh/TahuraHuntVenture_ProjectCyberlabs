@@ -1,10 +1,12 @@
 <?php
 
 return [
+
     /*
     |--------------------------------------------------------------------------
-    | Faspay Mode
+    | Faspay Mode (Sandbox vs Production)
     |--------------------------------------------------------------------------
+    | Gunakan FASPAY_IS_PRODUCTION=true di .env untuk mode live.
     */
     'is_production' => (bool) env('FASPAY_IS_PRODUCTION', false),
 
@@ -14,27 +16,29 @@ return [
     |--------------------------------------------------------------------------
     */
     'merchant_id'   => env('FASPAY_MERCHANT_ID', ''),
-    'merchant_name' => env('FASPAY_MERCHANT_NAME', 'Merchant'),
+    'merchant_name' => env('FASPAY_MERCHANT_NAME', 'PT AHD Membangun Bersama'),
     'user_id'       => env('FASPAY_USER_ID', ''),
     'password'      => env('FASPAY_PASSWORD', ''),
 
     /*
     |--------------------------------------------------------------------------
-    | API Endpoints (Xpress v4)
+    | API Endpoints (Faspay Xpress v4)
     |--------------------------------------------------------------------------
+    | Otomatis pakai sandbox/production sesuai environment.
     */
     'base_url' => env('FASPAY_IS_PRODUCTION', false)
-        ? 'https://xpress.faspay.co.id/v4/post'
-        : 'https://xpress-sandbox.faspay.co.id/v4/post',
+        ? 'https://xpress.faspay.co.id/v4/post'          // Production endpoint
+        : 'https://xpress-sandbox.faspay.co.id/v4/post', // Sandbox endpoint
 
     /*
     |--------------------------------------------------------------------------
-    | Callback URLs (informasi untuk diset di sisi Faspay)
+    | Callback URLs (Wajib didaftarkan di dashboard Faspay)
     |--------------------------------------------------------------------------
+    | notification_url = menerima notifikasi status pembayaran
+    | return_url       = halaman user kembali setelah transaksi
     */
-    'notification_url' => rtrim(env('APP_URL'), '/') . '/payment/faspay/callback',
-    // Return URL opsional per transaksi; bila tidak dikirim, gunakan yg diset di dashboard Faspay
-    'return_url'       => rtrim(env('APP_URL'), '/') . '/payment/checkout',
+    'notification_url' => rtrim(env('APP_URL', ''), '/') . '/payment/faspay/callback',
+    'return_url'       => rtrim(env('APP_URL', ''), '/') . '/payment/checkout',
 
     /*
     |--------------------------------------------------------------------------
@@ -47,7 +51,7 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Available Payment Channels (untuk label UI lokal jika diperlukan)
+    | Available Payment Channels (untuk label UI frontend)
     |--------------------------------------------------------------------------
     */
     'channels' => [
@@ -60,11 +64,11 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Dev Simulator Switch (tidak dipakai untuk Xpress v4)
+    | Developer Mode (untuk testing lokal)
     |--------------------------------------------------------------------------
     */
     'dev_mode' => [
-        'enabled'        => false,
+        'enabled'        => env('APP_ENV') === 'local',
         'auto_approve'   => false,
         'simulate_delay' => 0,
     ],

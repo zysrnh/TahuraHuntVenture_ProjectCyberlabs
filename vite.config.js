@@ -12,9 +12,21 @@ export default defineConfig({
         tailwindcss(),
         react(),
     ],
+
     resolve: {
         alias: {
             "@": "/resources/js",
         },
     },
+
+  server: {
+    https: true,
+    host: '0.0.0.0',
+    port: 5173,
+    hmr: {
+        host: 'dd930d62731e.ngrok-free.app',
+        protocol: 'wss',
+    },
+},
+
 });

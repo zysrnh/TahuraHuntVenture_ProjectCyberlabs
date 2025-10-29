@@ -21,12 +21,11 @@ class PaymentController extends Controller
     }
 
     /**
-     * ✅ CHECKOUT PAGE — Halaman utama sebelum redirect ke Faspay
+     * ✅ Halaman Checkout — tampilkan detail transaksi
      */
     public function checkout(Request $request)
     {
         try {
-            // 🔍 Debug Session
             Log::info('💡 DEBUG SESSION KEYS', [
                 'id' => session()->getId(),
                 'keys' => array_keys(session()->all()),
@@ -34,26 +33,20 @@ class PaymentController extends Controller
                 'checkout_data' => session('checkout_participants'),
             ]);
 
-            // 🔹 Ambil data dari session
             $registrationType  = session('checkout_registration_type');
             $participants      = session('checkout_participants');
             $totalParticipants = session('checkout_total_participants');
 
             if (!$participants || empty($participants)) {
-                Log::warning('⚠️ No checkout data found in session', [
-                    'session_all' => session()->all(),
-                ]);
-
                 return redirect()->route('form.show_form')
                     ->with('error', 'Sesi checkout telah berakhir. Silakan isi form kembali.');
             }
 
-            // 🔹 Hitung total pembayaran
             $pricePerParticipant = (int) config('faspay.price_per_participant', 150000);
             $amount = $pricePerParticipant * $totalParticipants;
             $orderId = 'ARCHERY-' . date('Ymd') . '-' . uniqid();
 
-            // 🔹 Siapkan detail item
+            // ✅ Format item detail
             $itemDetails = [];
             foreach ($participants as $idx => $p) {
                 $itemDetails[] = [
@@ -63,46 +56,39 @@ class PaymentController extends Controller
                 ];
             }
 
-            // 🔹 Customer data (ambil peserta pertama)
-$customerData = [
-    'name'  => $participants[0]['name'] ?? 'Customer',
-    'phone' => $participants[0]['phone'] ?? '',
-    'email' => $participants[0]['email'] ?? 'test@dummy.email', // ✅ fallback default agar tidak kosong
-];
+            // ✅ Ambil data customer dari peserta pertama
+            $customerData = [
+                'name'  => $participants[0]['name'] ?? 'Customer',
+                'phone' => $participants[0]['phone'] ?? '',
+                'email' => $participants[0]['email'] ?? 'test@dummy.email',
+            ];
 
+            // ✅ Request ke Faspay
+            $paymentData = $this->faspayService->createPayment($orderId, $amount, $customerData, $itemDetails);
+            if (empty($paymentData) || !$paymentData['success']) {
+                throw new \Exception('Gagal membuat transaksi ke Faspay.');
+            }
 
-            // 🔹 Buat transaksi Faspay
-            $paymentData = $this->faspayService->createPayment(
-                $orderId,
-                $amount,
-                $customerData,
-                $itemDetails
-            );
-
-if (empty($paymentData) || !$paymentData['success']) {
-    throw new \Exception('Gagal membuat transaksi ke Faspay (cek data email, phone, atau merchant ID).');
-}
-
-
-            // 🔹 Simpan data ke session
+            // ✅ Simpan data penting di session
             session([
                 'checkout_order_id'     => $orderId,
-                'checkout_trx_id'       => $paymentData['trx_id'] ?? null,
                 'checkout_bill_no'      => $paymentData['bill_no'] ?? null,
+                'checkout_trx_id'       => $paymentData['trx_id'] ?? null,
                 'checkout_amount'       => $amount,
                 'checkout_redirect_url' => $paymentData['redirect_url'] ?? null,
             ]);
 
             Log::info('✅ PAYMENT DATA STORED IN SESSION', [
                 'order_id' => $orderId,
-                'trx_id' => $paymentData['trx_id'] ?? null,
-                'amount' => $amount,
+                'bill_no'  => $paymentData['bill_no'] ?? null,
+                'trx_id'   => $paymentData['trx_id'] ?? null,
+                'amount'   => $amount,
             ]);
 
-            // 🔹 Render halaman checkout
+            // ✅ Render halaman checkout Inertia
             return Inertia::render('Payment/Checkout', [
                 'orderId'             => $orderId,
-                'trxId'               => $paymentData['trx_id'],
+                'trxId'               => $paymentData['trx_id'] ?? null,
                 'billNo'              => $paymentData['bill_no'],
                 'amount'              => $amount,
                 'pricePerParticipant' => $pricePerParticipant,
@@ -119,128 +105,109 @@ if (empty($paymentData) || !$paymentData['success']) {
                 'error' => $e->getMessage(),
                 'trace' => $e->getTraceAsString(),
             ]);
-
             return redirect()->route('form.show_form')
                 ->with('error', 'Gagal membuka halaman pembayaran: ' . $e->getMessage());
         }
     }
 
     /**
-     * ✅ PROCESS PAYMENT — Simpan ke database & redirect ke Faspay
+     * ✅ Proses simpan transaksi ke database & redirect ke Faspay
      */
     public function processPayment(Request $request)
     {
         DB::beginTransaction();
         try {
-            $orderId        = $request->input('order_id');
-            $trxId          = $request->input('trx_id');
-            $paymentChannel = $request->input('payment_channel');
-
-            if (!$orderId || !$trxId || !$paymentChannel) {
-                throw new \Exception('Parameter tidak lengkap.');
-            }
-
-            $participants     = session('checkout_participants');
+            $orderId   = session('checkout_order_id');
+            $billNo    = session('checkout_bill_no');
+            $redirect  = session('checkout_redirect_url');
+            $participants = session('checkout_participants');
             $registrationType = session('checkout_registration_type');
-            $amount           = session('checkout_amount');
-            $redirectUrl      = session('checkout_redirect_url');
+            $amount = session('checkout_amount');
 
-            if (!$participants || empty($participants)) {
-                throw new \Exception('Data checkout tidak ditemukan. Silakan isi ulang form.');
+            if (!$orderId || !$billNo || !$participants) {
+                throw new \Exception('Parameter tidak lengkap (bill_no/order_id).');
             }
 
             $pricePerParticipant = (int) config('faspay.price_per_participant', 150000);
             $paymentTimeout = (int) config('faspay.payment_timeout', 60);
 
-            $createdRegistrations = [];
+            // ✅ Simpan tiap peserta sebagai record baru
             foreach ($participants as $p) {
-                $registration = Registration::create([
-                    'registration_type'   => $registrationType,
-                    'name'                => $p['name'],
-                    'phone'               => $p['phone'],
-                    'club'                => $p['club'],
-                    'gender'              => $p['gender'],
-                    'domicile'            => $p['domicile'],
-                    'birth_date'          => $p['birth_date'],
-                    'shirt_size'          => $p['shirt_size'],
-                    'has_bow'             => $p['has_bow'] ?? 'no',
-                    'bow_main_category'   => $p['bow_main_category'] ?? null,
-                    'bow_category'        => $p['bow_category'] ?? null,
-                    'order_id'            => $orderId,
-                    'trx_id'              => $trxId,
-                    'bill_no'             => session('checkout_bill_no') ?? null,
-                    'amount'              => $pricePerParticipant,
-                    'payment_channel'     => $paymentChannel,
-                    'is_approved'         => false,
-                    'payment_status'      => 'pending',
-                    'payment_expired_at'  => now()->addMinutes($paymentTimeout),
+                Registration::create([
+                    'registration_type'  => $registrationType,
+                    'name'               => $p['name'],
+                    'phone'              => $p['phone'],
+                    'club'               => $p['club'],
+                    'gender'             => $p['gender'],
+                    'domicile'           => $p['domicile'],
+                    'birth_date'         => $p['birth_date'],
+                    'shirt_size'         => $p['shirt_size'],
+                    'has_bow'            => $p['has_bow'] ?? 'no',
+                    'bow_main_category'  => $p['bow_main_category'] ?? null,
+                    'bow_category'       => $p['bow_category'] ?? null,
+                    'order_id'           => $orderId,
+                    'bill_no'            => $billNo,
+                    'trx_id'             => null,
+                    'amount'             => $pricePerParticipant,
+                    'payment_channel'    => 'XPRS',
+                    'is_approved'        => false,
+                    'payment_status'     => 'pending',
+                    'payment_expired_at' => now()->addMinutes($paymentTimeout),
                 ]);
-                $createdRegistrations[] = $registration;
             }
 
             DB::commit();
 
-            // Hapus data session checkout agar bersih
-            session()->forget([
-                'checkout_registration_type',
-                'checkout_participants',
-                'checkout_total_participants',
-                'checkout_amount',
-            ]);
-
-            return $redirectUrl
-                ? redirect()->away($redirectUrl)
-                : redirect()->route('payment.waiting', ['registrationId' => $createdRegistrations[0]->id])
+            return $redirect
+                ? redirect()->away($redirect)
+                : redirect()->route('payment.waiting', ['registrationId' => 1])
                     ->with('message', 'Silakan selesaikan pembayaran.');
-
         } catch (\Exception $e) {
             DB::rollBack();
             Log::error('❌ PAYMENT PROCESS FAILED', [
                 'error' => $e->getMessage(),
                 'request_data' => $request->all(),
             ]);
-
             return back()->withErrors(['error' => 'Gagal memproses pembayaran: ' . $e->getMessage()]);
         }
     }
 
     /**
-     * ✅ CALLBACK DARI FASPAY
+     * ✅ Callback resmi dari Faspay (notifikasi status pembayaran)
      */
     public function callback(Request $request)
     {
         try {
             $data = $request->all();
             if (empty($data)) {
-                Log::warning('⚠️ Empty Faspay callback payload');
                 return response()->json(['message' => 'Empty payload'], 400);
             }
 
-            Log::info('📥 FASPAY CALLBACK RECEIVED', ['data' => $data]);
+            Log::info('📥 FASPAY CALLBACK RECEIVED', $data);
 
-            if (!$this->faspayService->verifySignature($data)) {
-                Log::error('❌ INVALID FASPAY SIGNATURE', ['data' => $data]);
+            // ✅ Validasi signature agar tidak bisa spoofing
+            if (method_exists($this->faspayService, 'verifySignature') && 
+                !$this->faspayService->verifySignature($data)) {
+                Log::warning('⚠️ INVALID SIGNATURE RECEIVED', $data);
                 return response()->json(['message' => 'Invalid signature'], 400);
             }
 
             $billNo = $data['bill_no'] ?? '';
-            $trxId = $data['trx_id'] ?? '';
+            $trxId  = $data['trx_id'] ?? '';
             $status = $data['payment_status_code'] ?? '';
 
-            $registrations = Registration::where('trx_id', $trxId)
-                ->orWhere('bill_no', $billNo)
-                ->get();
-
+            $registrations = Registration::where('bill_no', $billNo)->get();
             if ($registrations->isEmpty()) {
-                Log::warning('⚠️ Registration not found for callback', compact('trxId', 'billNo'));
+                Log::warning('⚠️ CALLBACK BILL NOT FOUND', ['bill_no' => $billNo]);
                 return response()->json(['message' => 'Registration not found'], 404);
             }
 
             $newStatus = $this->mapFaspayStatus($status);
             foreach ($registrations as $reg) {
                 $reg->update([
-                    'payment_status' => $newStatus,
-                    'paid_at' => $newStatus === 'paid' ? now() : null,
+                    'trx_id'          => $trxId ?: $reg->trx_id,
+                    'payment_status'  => $newStatus,
+                    'paid_at'         => $newStatus === 'paid' ? now() : null,
                 ]);
 
                 if ($newStatus === 'paid') {
@@ -251,14 +218,23 @@ if (empty($paymentData) || !$paymentData['success']) {
 
             return response()->json(['message' => 'Callback processed.']);
         } catch (\Exception $e) {
-            Log::error('❌ CALLBACK FAILED', ['error' => $e->getMessage()]);
+            Log::error('❌ CALLBACK FAILED', [
+                'error' => $e->getMessage(),
+                'trace' => $e->getTraceAsString(),
+            ]);
             return response()->json(['message' => 'Callback failed'], 500);
         }
     }
 
     protected function mapFaspayStatus($statusCode)
     {
-        $statusMap = ['2' => 'paid', '7' => 'expired', '9' => 'failed'];
+        // ✅ Mapping resmi dari Faspay docs
+        $statusMap = [
+            '2' => 'paid',     // payment success
+            '7' => 'expired',  // expired / timeout
+            '8' => 'cancelled',
+            '9' => 'failed',   // failed / rejected
+        ];
         return $statusMap[$statusCode] ?? 'pending';
     }
 }
