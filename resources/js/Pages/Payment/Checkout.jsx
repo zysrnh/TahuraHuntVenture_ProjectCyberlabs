@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Head } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
+import axios from 'axios';
 
 export default function PaymentCheckout({ 
     orderId,
@@ -7,19 +8,28 @@ export default function PaymentCheckout({
     billNo,
     amount, 
     pricePerParticipant,
+    isEarlyBird,
+    earlyBirdEndDate,
     registrationType,
     totalParticipants,
     participants,
     itemDetails,
     paymentChannels,
     expiredAt,
-    isDevelopment
+    checkVoucherUrl,
 }) {
     const [selectedChannel, setSelectedChannel] = useState(null);
     const [isProcessing, setIsProcessing] = useState(false);
     const [error, setError] = useState(null);
     const [showChannelModal, setShowChannelModal] = useState(false);
     const [timeLeft, setTimeLeft] = useState('');
+
+    // ✅ VOUCHER STATE
+    const [voucherCode, setVoucherCode] = useState('');
+    const [voucherDiscount, setVoucherDiscount] = useState(0);
+    const [voucherMessage, setVoucherMessage] = useState('');
+    const [voucherStatus, setVoucherStatus] = useState(''); // 'valid', 'invalid', 'loading'
+    const [isCheckingVoucher, setIsCheckingVoucher] = useState(false);
 
     // Countdown timer
     useEffect(() => {
@@ -52,7 +62,7 @@ export default function PaymentCheckout({
         totalParticipants,
         registrationType,
         paymentChannels,
-        isDevelopment,
+        isEarlyBird,
     });
 
     const formatCurrency = (value) => {
@@ -79,14 +89,91 @@ export default function PaymentCheckout({
         setError(null);
     };
 
-    // ✅ Versi baru — tidak pakai router.post untuk menghindari CORS
+    // ✅ HANDLE CEK VOUCHER
+    const handleCheckVoucher = async () => {
+        if (!voucherCode.trim()) {
+            setVoucherMessage('Masukkan kode voucher');
+            setVoucherStatus('invalid');
+            return;
+        }
+
+        setIsCheckingVoucher(true);
+        setVoucherStatus('loading');
+        setVoucherMessage('Memeriksa voucher...');
+
+        try {
+            const response = await axios.post(checkVoucherUrl, {
+                code: voucherCode.trim(),
+            });
+
+            console.log('✅ Voucher check response:', response.data);
+
+            if (response.data.valid) {
+                setVoucherDiscount(response.data.discount);
+                setVoucherMessage(response.data.message);
+                setVoucherStatus('valid');
+            } else {
+                setVoucherDiscount(0);
+                setVoucherMessage(response.data.message);
+                setVoucherStatus('invalid');
+            }
+        } catch (err) {
+            console.error('❌ Voucher check error:', err);
+            setVoucherDiscount(0);
+            setVoucherMessage('Gagal memeriksa voucher. Silakan coba lagi.');
+            setVoucherStatus('invalid');
+        } finally {
+            setIsCheckingVoucher(false);
+        }
+    };
+
+    // ✅ REMOVE VOUCHER
+    const handleRemoveVoucher = () => {
+        setVoucherCode('');
+        setVoucherDiscount(0);
+        setVoucherMessage('');
+        setVoucherStatus('');
+    };
+
+    // ✅ HITUNG TOTAL AKHIR yang akan dikirim ke Faspay
+    const finalAmount = Math.max(0, amount - voucherDiscount);
+    const originalAmount = amount;
+    const showDiscount = voucherDiscount > 0;
+
+    // ✅ Handle BCA Manual - kirim final amount (setelah voucher)
+    const handleBcaManual = () => {
+        router.visit('/payment/manual-bca', {
+            method: 'get',
+            data: {
+                order_id: orderId,
+                trx_id: trxId,
+                bill_no: billNo,
+                amount: finalAmount,
+                price_per_participant: pricePerParticipant,
+                registration_type: registrationType,
+                total_participants: totalParticipants,
+                participants: JSON.stringify(participants),
+                expired_at: expiredAt,
+                voucher_discount: voucherDiscount,
+                voucher_code: voucherCode,
+            }
+        });
+    };
+
+    // ✅ Handle Faspay payment
     const handleProceedPayment = () => {
         if (!selectedChannel) {
             setError('Pilih metode pembayaran terlebih dahulu');
             return;
         }
 
-        if (isProcessing) return; // prevent double click
+        // ✅ Cek apakah BCA Manual
+        if (selectedChannel.channel_code === 'BCA_MANUAL') {
+            handleBcaManual();
+            return;
+        }
+
+        if (isProcessing) return;
         setIsProcessing(true);
         setError(null);
 
@@ -94,10 +181,12 @@ export default function PaymentCheckout({
             order_id: orderId,
             trx_id: trxId,
             channel: selectedChannel.channel_code,
+            voucher_code: voucherCode,
+            voucher_discount: voucherDiscount,
+            final_amount: finalAmount,
         });
 
         try {
-            // Buat form POST manual (aman untuk redirect)
             const form = document.createElement('form');
             form.method = 'POST';
             form.action = '/payment/process';
@@ -106,6 +195,8 @@ export default function PaymentCheckout({
                 order_id: orderId,
                 trx_id: trxId || '',
                 payment_channel: selectedChannel.channel_code,
+                voucher_code: voucherCode || '',
+                voucher_discount: voucherDiscount,
                 _token:
                     document
                         .querySelector('meta[name="csrf-token"]')
@@ -121,7 +212,7 @@ export default function PaymentCheckout({
             }
 
             document.body.appendChild(form);
-            form.submit(); // ⏩ Redirect ke backend dan lanjut ke Faspay
+            form.submit();
         } catch (err) {
             console.error('❌ Payment process error:', err);
             setError('Terjadi kesalahan saat memproses pembayaran.');
@@ -136,6 +227,7 @@ export default function PaymentCheckout({
             '403': '🏦 BNI',
             '408': '🏦 Permata',
             '701': '📱 QRIS',
+            'BCA_MANUAL': '🏦 BCA',
         };
         return icons[channelCode] || '💳';
     };
@@ -171,17 +263,8 @@ export default function PaymentCheckout({
                     </div>
 
                     {/* Content */}
-                    <div className="w-full lg:w-1/2 bg-white">
+                    <div className="w-full lg:w-1/2 bg-white overflow-y-auto">
                         <div className="p-4 sm:p-6 lg:p-8 max-w-2xl mx-auto w-full">
-
-                            {/* Dev Mode */}
-                            {isDevelopment && (
-                                <div className="mb-4 bg-yellow-100 border-2 border-yellow-400 rounded-lg p-3">
-                                    <p className="text-yellow-800 font-semibold text-sm">
-                                        🧪 DEVELOPMENT MODE - Pembayaran akan disimulasikan
-                                    </p>
-                                </div>
-                            )}
 
                             {/* Header */}
                             <div className="mb-6 sm:mb-8">
@@ -202,6 +285,148 @@ export default function PaymentCheckout({
                                 <div className="flex items-center justify-between">
                                     <span className="text-sm font-semibold text-red-800">Batas Waktu Pembayaran:</span>
                                     <span className="text-2xl font-bold text-red-600">{timeLeft}</span>
+                                </div>
+                            </div>
+
+                            {/* ✅ EARLY BIRD INFO */}
+                            {isEarlyBird && (
+                                <div className="mb-6 bg-green-50 border-2 border-green-300 rounded-xl p-4">
+                                    <div className="flex items-start gap-3">
+                                        <span className="text-2xl">🎉</span>
+                                        <div>
+                                            <p className="font-bold text-green-800 mb-1">
+                                                Harga Early Bird Aktif!
+                                            </p>
+                                            <p className="text-sm text-green-700">
+                                                Anda mendapat harga spesial {formatCurrency(pricePerParticipant)} per peserta
+                                            </p>
+                                            <p className="text-xs text-green-600 mt-1">
+                                                Berlaku sampai {earlyBirdEndDate}
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* ✅ VOUCHER INPUT SECTION */}
+                            <div className="mb-6">
+                                <label className="block text-sm font-bold text-gray-900 mb-3">
+                                    Punya Kode Voucher?
+                                </label>
+
+                                {voucherStatus === 'valid' ? (
+                                    // ✅ Voucher Valid - Show Applied State
+                                    <div className="border-2 border-green-500 rounded-xl p-4 bg-green-50">
+                                        <div className="flex items-center justify-between mb-2">
+                                            <div>
+                                                <p className="font-bold text-green-800 text-lg">
+                                                    🎟 {voucherCode.toUpperCase()}
+                                                </p>
+                                                <p className="text-sm text-green-700">
+                                                    {voucherMessage}
+                                                </p>
+                                            </div>
+                                            <button
+                                                onClick={handleRemoveVoucher}
+                                                className="text-red-600 hover:text-red-800 font-semibold text-sm"
+                                            >
+                                                Hapus
+                                            </button>
+                                        </div>
+                                        <div className="mt-3 pt-3 border-t border-green-300">
+                                            <p className="text-sm text-green-800 font-semibold">
+                                                Potongan: {formatCurrency(voucherDiscount)}
+                                            </p>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    // ✅ Voucher Input Form
+                                    <div className="space-y-3">
+                                        <div className="flex gap-2">
+                                            <input
+                                                type="text"
+                                                value={voucherCode}
+                                                onChange={(e) => {
+                                                    setVoucherCode(e.target.value.toUpperCase());
+                                                    setVoucherStatus('');
+                                                    setVoucherMessage('');
+                                                }}
+                                                onKeyPress={(e) => {
+                                                    if (e.key === 'Enter') {
+                                                        handleCheckVoucher();
+                                                    }
+                                                }}
+                                                placeholder="Masukkan kode voucher"
+                                                className="flex-1 px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-yellow-400 focus:outline-none font-semibold uppercase"
+                                                disabled={isCheckingVoucher}
+                                            />
+                                            <button
+                                                onClick={handleCheckVoucher}
+                                                disabled={isCheckingVoucher || !voucherCode.trim()}
+                                                className="px-6 py-3 bg-yellow-400 hover:bg-yellow-500 text-black font-bold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                                            >
+                                                {isCheckingVoucher ? (
+                                                    <svg className="animate-spin h-5 w-5" viewBox="0 0 24 24">
+                                                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
+                                                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                                                    </svg>
+                                                ) : (
+                                                    'Gunakan'
+                                                )}
+                                            </button>
+                                        </div>
+
+                                        {/* Voucher Message */}
+                                        {voucherMessage && voucherStatus === 'invalid' && (
+                                            <div className="bg-red-50 border-2 border-red-200 rounded-lg p-3">
+                                                <p className="text-red-800 text-sm">❌ {voucherMessage}</p>
+                                            </div>
+                                        )}
+
+                                        {voucherStatus === 'loading' && (
+                                            <div className="bg-blue-50 border-2 border-blue-200 rounded-lg p-3">
+                                                <p className="text-blue-800 text-sm">⏳ {voucherMessage}</p>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* ✅ PRICE SUMMARY */}
+                            <div className="mb-6 bg-gray-50 border-2 border-gray-200 rounded-xl p-4">
+                                <h3 className="font-bold text-gray-900 mb-3">Ringkasan Pembayaran</h3>
+                                
+                                <div className="space-y-2 text-sm">
+                                    <div className="flex justify-between">
+                                        <span className="text-gray-600">
+                                            {totalParticipants} Peserta × {formatCurrency(pricePerParticipant)}
+                                        </span>
+                                        <span className="font-semibold">{formatCurrency(originalAmount)}</span>
+                                    </div>
+
+                                    {voucherDiscount > 0 && (
+                                        <div className="flex justify-between text-green-600">
+                                            <span>Diskon Voucher ({voucherCode})</span>
+                                            <span className="font-semibold">-{formatCurrency(voucherDiscount)}</span>
+                                        </div>
+                                    )}
+
+                                    <div className="border-t-2 border-gray-300 pt-2 mt-2">
+                                        <div className="flex justify-between items-center">
+                                            <span className="font-bold text-gray-900 text-lg">Total Bayar</span>
+                                            <span className="font-bold text-yellow-600 text-2xl">
+                                                {formatCurrency(finalAmount)}
+                                            </span>
+                                        </div>
+                                    </div>
+
+                                    {voucherDiscount > 0 && (
+                                        <div className="bg-green-100 rounded-lg p-2 mt-2">
+                                            <p className="text-xs text-green-800 text-center font-semibold">
+                                                🎉 Anda hemat {formatCurrency(voucherDiscount)}!
+                                            </p>
+                                        </div>
+                                    )}
                                 </div>
                             </div>
 
@@ -256,12 +481,19 @@ export default function PaymentCheckout({
                                             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
                                             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
                                         </svg>
-                                        Mengarahkan ke Faspay...
+                                        Memproses...
                                     </span>
                                 ) : (
                                     'LANJUTKAN PEMBAYARAN'
                                 )}
                             </button>
+
+                            {/* Info */}
+                            <div className="mt-4 text-center">
+                                <p className="text-xs text-gray-500">
+                                    Dengan melanjutkan, Anda menyetujui syarat dan ketentuan yang berlaku
+                                </p>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -270,7 +502,7 @@ export default function PaymentCheckout({
             {/* Modal */}
             {showChannelModal && (
                 <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-6">
+                    <div className="bg-white rounded-2xl max-w-md w-full p-6 max-h-[80vh] overflow-y-auto">
                         <div className="flex items-center justify-between mb-4">
                             <h3 className="text-xl font-bold text-gray-900">Pilih Metode Pembayaran</h3>
                             <button
@@ -284,6 +516,7 @@ export default function PaymentCheckout({
                         </div>
 
                         <div className="space-y-3">
+                            {/* Channel dari Faspay */}
                             {paymentChannels.map((channel, index) => (
                                 <button
                                     key={index}
@@ -295,6 +528,19 @@ export default function PaymentCheckout({
                                     </p>
                                 </button>
                             ))}
+
+                            {/* ✅ Tombol BCA Manual (Hardcoded) */}
+                            <button
+                                onClick={() => handleSelectChannel({
+                                    channel_code: 'BCA_MANUAL',
+                                    channel_name: 'Pembayaran Manual Melalui Bank BCA',
+                                })}
+                                className="w-full p-4 border-2 border-gray-200 rounded-xl hover:border-green-500 hover:bg-green-50 transition-all text-left"
+                            >
+                                <p className="font-bold text-gray-900">
+                                    🏦 Pembayaran Manual Melalui Bank BCA
+                                </p>
+                            </button>
                         </div>
                     </div>
                 </div>

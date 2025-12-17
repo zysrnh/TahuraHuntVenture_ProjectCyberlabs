@@ -3,6 +3,8 @@ import axios from "axios"; // 🧩 Import axios agar bisa konfigurasi global
 import { createInertiaApp } from "@inertiajs/react";
 import { createRoot } from "react-dom/client";
 import { Toaster } from "react-hot-toast";
+import './Pages/Payment/ManualBca.jsx';
+
 
 /*
 |--------------------------------------------------------------------------

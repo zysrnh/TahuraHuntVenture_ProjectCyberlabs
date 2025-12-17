@@ -49,19 +49,19 @@ return new class extends Migration
                   ->comment('Ukuran baju: XS, S, M, L, XL, XXL, XXXL');
             
             // ==========================================
-            // DATA BUSUR
+            // DATA BUSUR - ✅ UPDATED KE STRING
             // ==========================================
             $table->enum('has_bow', ['yes', 'no'])
                   ->nullable()
                   ->comment('Apakah peserta membawa/memiliki busur');
             
-            $table->enum('bow_main_category', ['modern', 'traditional'])
+            $table->string('bow_main_category', 50)
                   ->nullable()
-                  ->comment('Kategori utama busur: modern (hunting) atau traditional');
+                  ->comment('Kategori utama busur: compound, recurve, traditional');
             
-            $table->enum('bow_category', ['compound', 'recurve', 'composite', 'wooden', 'horsebow'])
+            $table->string('bow_category', 100)
                   ->nullable()
-                  ->comment('Sub-kategori busur spesifik');
+                  ->comment('Detail kategori busur: compound-target, recurve-olympic, traditional-horsebow, dll');
             
             // ==========================================
             // SISTEM & APPROVAL
@@ -194,7 +194,7 @@ return new class extends Migration
         });
 
         // ==========================================
-        // TABLE: PLAYER_SCORES (TIDAK BERUBAH)
+        // TABLE: PLAYER_SCORES
         // ==========================================
         Schema::create('player_scores', function (Blueprint $table) {
             $table->id();
@@ -247,7 +247,7 @@ return new class extends Migration
         });
 
         // ==========================================
-        // TABLE: PLAYER_END_TOTALS (TIDAK BERUBAH)
+        // TABLE: PLAYER_END_TOTALS
         // ==========================================
         Schema::create('player_end_totals', function (Blueprint $table) {
             $table->id();

@@ -24,9 +24,10 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 5173,
     hmr: {
-        host: 'dd930d62731e.ngrok-free.app',
+        host: 'https://de5c747eade5.ngrok-free.app',
         protocol: 'wss',
     },
 },
 
 });
+    

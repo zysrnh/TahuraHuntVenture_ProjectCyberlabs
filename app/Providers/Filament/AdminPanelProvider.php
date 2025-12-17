@@ -3,6 +3,7 @@
 namespace App\Providers\Filament;
 
 use Filament\Http\Middleware\Authenticate;
+use BezhanSalleh\FilamentShield\FilamentShieldPlugin;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
 use Filament\Http\Middleware\DispatchServingFilamentEvent;
@@ -23,16 +24,53 @@ class AdminPanelProvider extends PanelProvider
     public function panel(Panel $panel): Panel
     {
         return $panel
+            ->default()
+            ->login()
             ->id('admin')
             ->path('admin')
+            ->brandName('TAHURA ARCHEY')
+            ->brandLogo(asset('images/logo-asita.png'))
+            ->brandLogoHeight('3rem')
             ->colors([
-                'primary' => Color::Amber,
+                'primary' => [
+                    50 => '#f0fdf4',
+                    100 => '#dcfce7',
+                    200 => '#bbf7d0',
+                    300 => '#86efac',
+                    400 => '#4ade80',
+                    500 => '#10b981',  // Hijau utama dari logo
+                    600 => '#059669',
+                    700 => '#047857',
+                    800 => '#065f46',
+                    900 => '#064e3b',
+                    950 => '#022c22',
+                ],
+                'warning' => [
+                    50 => '#fefce8',
+                    100 => '#fef9c3',
+                    200 => '#fef08a',
+                    300 => '#fde047',
+                    400 => '#facc15',
+                    500 => '#eab308',  // Kuning/emas dari logo
+                    600 => '#ca8a04',
+                    700 => '#a16207',
+                    800 => '#854d0e',
+                    900 => '#713f12',
+                    950 => '#422006',
+                ],
+                'success' => Color::Green,
+                'danger' => Color::Red,
+                'info' => Color::Teal,
             ])
             ->discoverResources(in: app_path('Filament/Admin/Resources'), for: 'App\\Filament\\Admin\\Resources')
             ->discoverPages(in: app_path('Filament/Admin/Pages'), for: 'App\\Filament\\Admin\\Pages')
             ->pages([
                 Pages\Dashboard::class,
             ])
+            ->renderHook(
+                'panels::auth.login.form.after',
+                fn() => view('filament.auth.login')
+            )
             ->discoverWidgets(in: app_path('Filament/Admin/Widgets'), for: 'App\\Filament\\Admin\\Widgets')
             ->widgets([
                 Widgets\AccountWidget::class,
@@ -48,6 +86,9 @@ class AdminPanelProvider extends PanelProvider
                 SubstituteBindings::class,
                 DisableBladeIconComponents::class,
                 DispatchServingFilamentEvent::class,
+            ])
+            ->plugins([
+                FilamentShieldPlugin::make(),
             ])
             ->authMiddleware([
                 Authenticate::class,

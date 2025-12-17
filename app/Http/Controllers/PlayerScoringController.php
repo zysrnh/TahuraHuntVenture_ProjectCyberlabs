@@ -20,7 +20,7 @@ class PlayerScoringController extends Controller
     }
 
     /**
-     * Authenticate player using unique_code
+     * ✅ MODIFIED: Authenticate player (multi-player support)
      */
     public function authenticate(Request $request)
     {
@@ -42,15 +42,213 @@ class PlayerScoringController extends Controller
             ]);
         }
 
-        // Simpan session
+        // ✅ Initialize multi-player session
+        $players = session('players', []);
+
+        // Check if player already in session
+        $playerExists = collect($players)->firstWhere('id', $registration->id);
+
+        if (!$playerExists) {
+            // Add player to session
+            $players[] = [
+                'id' => $registration->id,
+                'unique_code' => $registration->unique_code,
+                'name' => $registration->name,
+                'club' => $registration->club,
+                'bow_category' => $registration->bow_category,
+                'bow_category_label' => $registration->bow_category_label,
+            ];
+        }
+
+        // Set session with multi-player support
         session([
+            'players' => $players,
+            'active_player_id' => $registration->id,
+            // Keep backward compatibility
             'player_id' => $registration->id,
             'player_code' => $registration->unique_code,
             'player_name' => $registration->name,
         ]);
 
-        // Redirect ke halaman profil terlebih dahulu
         return redirect()->route('player.profile');
+    }
+
+    /**
+     * ✅ NEW: Add player to existing session
+     */
+    public function addPlayer(Request $request)
+    {
+        $request->validate([
+            'unique_code' => 'required|string|size:6',
+        ]);
+
+        $uniqueCode = strtoupper(trim($request->unique_code));
+        $registration = Registration::where('unique_code', $uniqueCode)->first();
+
+        if (!$registration) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Kode unik tidak ditemukan.',
+            ], 404);
+        }
+
+        // Get current players from session
+        $players = session('players', []);
+
+        // Check if already added
+        $playerExists = collect($players)->firstWhere('id', $registration->id);
+        if ($playerExists) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pemain sudah ditambahkan.',
+            ], 400);
+        }
+
+        // Check max 5 players
+        if (count($players) >= 5) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Maksimal 5 pemain per device.',
+            ], 400);
+        }
+
+        // Add new player
+        $newPlayer = [
+            'id' => $registration->id,
+            'unique_code' => $registration->unique_code,
+            'name' => $registration->name,
+            'club' => $registration->club,
+            'bow_category' => $registration->bow_category,
+            'bow_category_label' => $registration->bow_category_label,
+        ];
+
+        $players[] = $newPlayer;
+
+        // Update session
+        session(['players' => $players]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Pemain berhasil ditambahkan.',
+            'player' => $newPlayer,
+            'total_players' => count($players),
+        ]);
+    }
+
+    /**
+     * ✅ NEW: Switch active player
+     */
+    // Di PlayerScoringController.php - method switchPlayer
+    public function switchPlayer(Request $request)
+    {
+        $request->validate([
+            'player_id' => 'required|integer',
+        ]);
+
+        $players = session('players', []);
+
+        // Check if player exists in session
+        $player = collect($players)->firstWhere('id', $request->player_id);
+
+        if (!$player) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Player tidak ditemukan dalam session.',
+            ], 404);
+        }
+
+        // Get full registration data
+        $registration = Registration::find($request->player_id);
+
+        if (!$registration) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Player tidak ditemukan di database.',
+            ], 404);
+        }
+
+        // Update active player in session
+        session([
+            'active_player_id' => $registration->id,
+            // Update backward compatibility vars
+            'player_id' => $registration->id,
+            'player_code' => $registration->unique_code,
+            'player_name' => $registration->name,
+        ]);
+
+        // ✅ PERBAIKAN: Return FULL player data seperti di index()
+        return response()->json([
+            'success' => true,
+            'message' => 'Player berhasil diganti.',
+            'player' => [
+                'id' => $registration->id,
+                'unique_code' => $registration->unique_code,
+                'name' => $registration->name,
+                'phone' => $registration->phone,
+                'club' => $registration->club,
+                'gender' => $registration->gender,
+                'bow_category' => $registration->bow_category,
+                'bow_category_label' => $registration->bow_category_label,
+            ],
+        ]);
+    }
+
+    /**
+     * ✅ NEW: Remove player from session
+     */
+    public function removePlayer(Request $request)
+    {
+        $request->validate([
+            'player_id' => 'required|integer',
+        ]);
+
+        $players = session('players', []);
+        $activePlayerId = session('active_player_id');
+
+        // Filter out the player
+        $players = array_values(array_filter($players, function ($p) use ($request) {
+            return $p['id'] !== $request->player_id;
+        }));
+
+        // Update session
+        session(['players' => $players]);
+
+        // If removed player was active, switch to first player or clear session
+        if ($activePlayerId === $request->player_id) {
+            if (count($players) > 0) {
+                session([
+                    'active_player_id' => $players[0]['id'],
+                    'player_id' => $players[0]['id'],
+                    'player_code' => $players[0]['unique_code'],
+                    'player_name' => $players[0]['name'],
+                ]);
+            } else {
+                // No players left, clear session
+                session()->forget(['players', 'active_player_id', 'player_id', 'player_code', 'player_name']);
+            }
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Pemain berhasil dihapus.',
+            'remaining_players' => count($players),
+        ]);
+    }
+
+    /**
+     * ✅ NEW: Get all players in session
+     */
+    public function getSessionPlayers()
+    {
+        $players = session('players', []);
+        $activePlayerId = session('active_player_id');
+
+        return response()->json([
+            'success' => true,
+            'players' => $players,
+            'active_player_id' => $activePlayerId,
+            'total_players' => count($players),
+        ]);
     }
 
     /**
@@ -58,7 +256,8 @@ class PlayerScoringController extends Controller
      */
     public function showProfile(Request $request)
     {
-        $playerId = session('player_id');
+        // ✅ Use active_player_id if available, fallback to player_id
+        $playerId = session('active_player_id') ?? session('player_id');
 
         if (!$playerId) {
             return redirect()->route('player.login');
@@ -67,7 +266,7 @@ class PlayerScoringController extends Controller
         $registration = Registration::find($playerId);
 
         if (!$registration) {
-            session()->forget(['player_id', 'player_code', 'player_name']);
+            session()->forget(['players', 'active_player_id', 'player_id', 'player_code', 'player_name']);
             return redirect()->route('player.login')
                 ->withErrors(['error' => 'Session tidak valid']);
         }
@@ -92,6 +291,8 @@ class PlayerScoringController extends Controller
                 'category' => $registration->bow_category_label,
                 'created_at' => $registration->created_at,
             ],
+            'session_players' => session('players', []),
+            'active_player_id' => session('active_player_id'),
         ]);
     }
 
@@ -100,7 +301,8 @@ class PlayerScoringController extends Controller
      */
     public function index(Request $request)
     {
-        $playerId = session('player_id');
+        // ✅ Use active_player_id if available, fallback to player_id
+        $playerId = session('active_player_id') ?? session('player_id');
 
         if (!$playerId) {
             return redirect()->route('player.login');
@@ -109,12 +311,12 @@ class PlayerScoringController extends Controller
         $registration = Registration::with(['seat'])->find($playerId);
 
         if (!$registration) {
-            session()->forget(['player_id', 'player_code', 'player_name']);
+            session()->forget(['players', 'active_player_id', 'player_id', 'player_code', 'player_name']);
             return redirect()->route('player.login')
                 ->withErrors(['error' => 'Session tidak valid']);
         }
 
-        // Get round name from query parameter, default to "Qualification Round"
+        // Get round name from query parameter
         $roundName = $request->get('round', 'Qualification Round');
 
         return Inertia::render('PlayerScoring', [
@@ -147,11 +349,13 @@ class PlayerScoringController extends Controller
             ],
             'qr_path' => $registration->qr_path,
             'round_name' => $roundName,
+            'session_players' => session('players', []),
+            'active_player_id' => session('active_player_id'),
         ]);
     }
 
     /**
-     * Save scores to database (FINAL SAVE)
+     * ✅ MODIFIED: Save scores to database (use active_player_id)
      */
     public function saveToHistory(Request $request)
     {
@@ -161,8 +365,7 @@ class PlayerScoringController extends Controller
             'total_score' => 'required|integer',
         ]);
 
-        // Get player from session
-        $playerId = session('player_id');
+        $playerId = session('active_player_id') ?? session('player_id');
 
         if (!$playerId) {
             return response()->json([
@@ -183,14 +386,13 @@ class PlayerScoringController extends Controller
         try {
             DB::beginTransaction();
 
-            // ✅ AMBIL WAKTU SEKARANG DENGAN TIMEZONE INDONESIA (WIB)
             $now = \Carbon\Carbon::now('Asia/Jakarta');
 
-            // Delete existing scores for this round (if re-saving)
+            // Delete existing scores for this round
             PlayerScore::where('registration_id', $registration->id)
                 ->where('round_name', $request->round_name)
                 ->delete();
-            
+
             PlayerEndTotal::where('registration_id', $registration->id)
                 ->where('round_name', $request->round_name)
                 ->delete();
@@ -202,7 +404,16 @@ class PlayerScoringController extends Controller
                 $end_total = $endData['end_total'];
                 $running_total = $endData['running_total'];
 
-                // Save each arrow to player_scores
+                // ✅ TAMBAH: Get timer data
+                $timeTakenSeconds = $endData['time_taken_seconds'] ?? 0;
+$endStartedAt = isset($endData['end_started_at']) && $endData['end_started_at']
+    ? \Carbon\Carbon::parse($endData['end_started_at'])
+    : null;
+$endFinishedAt = isset($endData['end_finished_at']) && $endData['end_finished_at']
+    ? \Carbon\Carbon::parse($endData['end_finished_at'])
+    : null;
+
+                // Save each arrow
                 foreach ($arrows as $arrow_index => $arrow_value) {
                     if ($arrow_value !== null) {
                         PlayerScore::create([
@@ -216,14 +427,13 @@ class PlayerScoringController extends Controller
                             'arrow_number' => $arrow_index + 1,
                             'score_value' => $arrow_value,
                             'score_numeric' => $this->getScoreNumeric($arrow_value),
-                            // ✅ SET WAKTU SEKARANG
                             'created_at' => $now,
                             'updated_at' => $now,
                         ]);
                     }
                 }
 
-                // Save end total to player_end_totals
+                // ✅ MODIFIKASI: Save end total dengan timer data
                 PlayerEndTotal::create([
                     'registration_id' => $registration->id,
                     'player_name' => $registration->name,
@@ -234,7 +444,9 @@ class PlayerScoringController extends Controller
                     'end_number' => $end_number,
                     'end_total' => $end_total,
                     'running_total' => $running_total,
-                    // ✅ SET WAKTU SEKARANG
+                    'time_taken_seconds' => $timeTakenSeconds,      // ✅ TAMBAH
+                    'end_started_at' => $endStartedAt,              // ✅ TAMBAH
+                    'end_finished_at' => $endFinishedAt,            // ✅ TAMBAH
                     'created_at' => $now,
                     'updated_at' => $now,
                 ]);
@@ -245,27 +457,26 @@ class PlayerScoringController extends Controller
             return response()->json([
                 'success' => true,
                 'message' => 'Score berhasil disimpan!',
+                'saved_for' => [
+                    'player_name' => $registration->name,
+                    'unique_code' => $registration->unique_code,
+                ],
             ]);
-
         } catch (\Exception $e) {
             DB::rollBack();
-            
+
             \Log::error('Error saving player scores: ' . $e->getMessage());
-            
+
             return response()->json([
                 'success' => false,
                 'message' => 'Gagal menyimpan score: ' . $e->getMessage(),
             ], 500);
         }
     }
-
-    /**
-     * Convert score value to numeric
-     */
     private function getScoreNumeric($scoreValue)
     {
-        if ($scoreValue === 'X' || $scoreValue === '10') {
-            return 10;
+        if ($scoreValue === 'X' || $scoreValue === '6') {
+            return 6;
         }
         if ($scoreValue === 'M') {
             return 0;
@@ -273,12 +484,9 @@ class PlayerScoringController extends Controller
         return (int) $scoreValue;
     }
 
-    /**
-     * Show player scoring history
-     */
     public function showHistory(Request $request)
     {
-        $playerId = session('player_id');
+        $playerId = session('active_player_id') ?? session('player_id');
 
         if (!$playerId) {
             return redirect()->route('player.login');
@@ -287,12 +495,11 @@ class PlayerScoringController extends Controller
         $registration = Registration::find($playerId);
 
         if (!$registration) {
-            session()->forget(['player_id', 'player_code', 'player_name']);
+            session()->forget(['players', 'active_player_id', 'player_id', 'player_code', 'player_name']);
             return redirect()->route('player.login')
                 ->withErrors(['error' => 'Session tidak valid']);
         }
 
-        // Get all scoring history
         $history = PlayerEndTotal::where('registration_id', $registration->id)
             ->select('round_name', DB::raw('MAX(running_total) as total_score'), DB::raw('MAX(created_at) as date'))
             ->groupBy('round_name')
@@ -307,78 +514,24 @@ class PlayerScoringController extends Controller
                 'club' => $registration->club,
             ],
             'history' => $history,
+            'session_players' => session('players', []),
+            'active_player_id' => session('active_player_id'),
         ]);
     }
 
     /**
-     * Logout player
+     * ✅ MODIFIED: Logout (clear all multi-player session)
      */
     public function logout()
     {
-        session()->forget(['player_id', 'player_code', 'player_name']);
+        session()->forget(['players', 'active_player_id', 'player_id', 'player_code', 'player_name']);
         return redirect()->route('player.login')
             ->with('success', 'Berhasil logout');
     }
 
-    public function selectRound(Request $request)
-    {
-        $playerId = session('player_id');
-
-        if (!$playerId) {
-            return redirect()->route('player.login');
-        }
-
-        $registration = Registration::find($playerId);
-
-        if (!$registration) {
-            session()->forget(['player_id', 'player_code', 'player_name']);
-            return redirect()->route('player.login')
-                ->withErrors(['error' => 'Session tidak valid']);
-        }
-
-        // Define available rounds
-        $availableRounds = [
-            [
-                'id' => 'qualification',
-                'name' => 'Qualification Round',
-                'description' => '36 arrows (6 ends × 6 arrows)',
-                'icon' => '🎯'
-            ],
-            [
-                'id' => 'elimination',
-                'name' => 'Elimination Round',
-                'description' => '15 arrows (3 sets × 5 arrows)',
-                'icon' => '⚔️'
-            ],
-            [
-                'id' => 'semifinal',
-                'name' => 'Semi Final',
-                'description' => '15 arrows (3 sets × 5 arrows)',
-                'icon' => '🏆'
-            ],
-            [
-                'id' => 'final',
-                'name' => 'Final Round',
-                'description' => '15 arrows (3 sets × 5 arrows)',
-                'icon' => '👑'
-            ],
-        ];
-
-        return Inertia::render('PlayerRoundSelection', [
-            'player' => [
-                'id' => $registration->id,
-                'unique_code' => $registration->unique_code,
-                'name' => $registration->name,
-                'club' => $registration->club,
-                'bow_category_label' => $registration->bow_category_label,
-            ],
-            'availableRounds' => $availableRounds,
-        ]);
-    }
-
     public function getScoreDetail(Request $request)
     {
-        $playerId = session('player_id');
+        $playerId = session('active_player_id') ?? session('player_id');
 
         if (!$playerId) {
             return response()->json([
@@ -406,14 +559,12 @@ class PlayerScoringController extends Controller
         }
 
         try {
-            // Get all scores for this round
             $scores = PlayerScore::where('registration_id', $registration->id)
                 ->where('round_name', $roundName)
                 ->orderBy('end_number')
                 ->orderBy('arrow_number')
                 ->get();
 
-            // Get end totals
             $endTotals = PlayerEndTotal::where('registration_id', $registration->id)
                 ->where('round_name', $roundName)
                 ->orderBy('end_number')
@@ -426,21 +577,19 @@ class PlayerScoringController extends Controller
                 ], 404);
             }
 
-            // Group scores by end
             $groupedScores = [];
             foreach ($endTotals as $endTotal) {
                 $endNumber = $endTotal->end_number;
-                
-                // Get arrows for this end
+
                 $endScores = $scores->where('end_number', $endNumber)
                     ->sortBy('arrow_number');
-                
+
                 $arrows = [];
                 for ($i = 1; $i <= 6; $i++) {
                     $arrow = $endScores->firstWhere('arrow_number', $i);
                     $arrows[] = $arrow ? $arrow->score_value : null;
                 }
-                
+
                 $groupedScores[] = [
                     'end_number' => $endNumber,
                     'arrows' => $arrows,
@@ -449,7 +598,6 @@ class PlayerScoringController extends Controller
                 ];
             }
 
-            // Calculate statistics
             $totalScore = $endTotals->last()->running_total ?? 0;
             $totalArrows = $scores->count();
             $average = $totalArrows > 0 ? round($totalScore / $totalArrows, 2) : 0;
@@ -462,10 +610,9 @@ class PlayerScoringController extends Controller
                 'total_arrows' => $totalArrows,
                 'average' => number_format($average, 2, '.', ''),
             ]);
-
         } catch (\Exception $e) {
             \Log::error('Error getting score detail: ' . $e->getMessage());
-            
+
             return response()->json([
                 'success' => false,
                 'message' => 'Failed to get score detail: ' . $e->getMessage(),

@@ -16,7 +16,7 @@ const clubOptions = [
     { value: 'Orbit Archery Club', label: 'Orbit Archery Club' },
     { value: 'Sa\'ad Intis School Archery Club (SISAC)', label: 'Sa\'ad Intis School Archery Club (SISAC)' },
     { value: 'Sabili Archery Club', label: 'Sabili Archery Club' },
-    { value: 'Bandung Archery', label: 'Bandung Archery' },
+    { value: 'Bandung Archery Club & School (BACS)', label: 'Bandung Archery Club & School (BACS)' },
     { value: 'Pasopati ITB', label: 'Pasopati ITB' },
     { value: 'UKM Panahan UPI', label: 'UKM Panahan UPI' },
     { value: 'Vieneth Sport', label: 'Vieneth Sport' },
@@ -830,7 +830,7 @@ const RegistrationSplash = ({ onRegister }) => {
         <div
             className="fixed inset-0 z-50 flex items-center justify-center"
             style={{
-                backgroundImage: 'url(/images/RegisTAM.jpg)',
+                backgroundImage: 'url(/images/RegisTam.jpg)',
                 backgroundSize: 'cover',
                 backgroundPosition: 'center',
                 backgroundRepeat: 'no-repeat',
@@ -1039,41 +1039,54 @@ const handleSubmit = async (e) => {
   e.preventDefault();
   if (!validateForm()) return;
 
-  console.log("📤 Submitting to prepare checkout (Faspay)...", {
+  console.log("📤 Submitting...", {
     participants_count: participants.length,
-    registration_type: data.registration_type,
   });
 
+  setIsRedirecting(true);
+
   try {
-    setIsRedirecting(true); // 🧩 Tambahkan ini
+    // ✅ Tambahkan timeout 60 detik (default cuma 30 detik)
+    const response = await axios.post(
+      "/form/prepare-checkout",
+      {
+        registration_type: data.registration_type,
+        participants: participants,
+      },
+      {
+        timeout: 60000, // 60 detik
+        headers: {
+          'Content-Type': 'application/json',
+        }
+      }
+    );
 
-    const response = await axios.post("/form/prepare-checkout", {
-      registration_type: data.registration_type,
-      participants: participants,
-    });
+    console.log("✅ Response:", response.data);
 
-    console.log("✅ Response from backend:", response.data);
-
-    if (response.data?.redirect_url) {
-      const redirectUrl = response.data.redirect_url.replace('http://127.0.0.1:8000', '');
-      console.log("🔗 Navigating to:", redirectUrl);
-      router.visit(redirectUrl); // navigasi ke checkout
+    if (response.data?.success && response.data?.redirect_url) {
+      console.log("🔗 Redirecting to:", response.data.redirect_url);
+      window.location.href = response.data.redirect_url;
     } else {
-      router.visit("/payment/checkout");
+      throw new Error("Invalid response");
     }
   } catch (error) {
-    console.error("❌ Error during Faspay submission:", error);
+    console.error("❌ Submit error:", error);
+    
+    setIsRedirecting(false);
+    
+    // ✅ Handle timeout error
+    if (error.code === 'ECONNABORTED') {
+      alert("Request timeout. Data mungkin sudah tersimpan, coba refresh halaman.");
+      return;
+    }
+    
     if (error.response?.data?.errors) {
       setLocalErrors(error.response.data.errors);
     } else {
-      alert("Terjadi kesalahan: " + (error.message || "Unknown error"));
+      alert("Error: " + (error.response?.data?.message || error.message));
     }
-  } finally {
-    console.log("🏁 Request finished");
-    setIsRedirecting(false); // 🧩 Tambahkan ini
   }
 };
-
 
 
 
@@ -1540,12 +1553,7 @@ const handleSubmit = async (e) => {
                                                     className="w-full px-3 sm:px-4 py-2 sm:py-3 border-2 border-orange-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 transition-all bg-orange-50 focus:scale-[1.01] placeholder-orange-400 text-sm"
                                                     autoFocus
                                                 />
-                                                <p className="mt-1 text-xs text-orange-600 italic flex items-center gap-1">
-                                                    <svg className="w-3 h-3 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                                                        <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
-                                                    </svg>
-                                                    Tulis nama club Anda dengan lengkap
-                                                </p>
+                                               
                                             </div>
                                         )}
 

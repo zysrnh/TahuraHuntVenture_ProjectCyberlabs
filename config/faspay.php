@@ -26,7 +26,7 @@ return [
     |--------------------------------------------------------------------------
     | Otomatis pakai sandbox/production sesuai environment.
     */
-    'base_url' => env('FASPAY_IS_PRODUCTION', false)
+    'base_url' => env('FASPAY_IS_PRODUCTION', true)
         ? 'https://xpress.faspay.co.id/v4/post'          // Production endpoint
         : 'https://xpress-sandbox.faspay.co.id/v4/post', // Sandbox endpoint
 
@@ -34,12 +34,16 @@ return [
     |--------------------------------------------------------------------------
     | Callback URLs (Wajib didaftarkan di dashboard Faspay)
     |--------------------------------------------------------------------------
-    | notification_url = menerima notifikasi status pembayaran
-    | return_url       = halaman user kembali setelah transaksi
+    | notify_url = menerima notifikasi status pembayaran (server-to-server)
+    | return_url = halaman user kembali setelah transaksi (user redirect)
     */
-    'notification_url' => rtrim(env('APP_URL', ''), '/') . '/payment/faspay/callback',
-    'return_url'       => rtrim(env('APP_URL', ''), '/') . '/payment/checkout',
-
+    //'notify_url' => rtrim(env('APP_URL', ''), '/') . '/payment/faspay/callback',
+    
+    // ✅ UPDATED - Return URL untuk redirect setelah bayar
+    //'return_url' => env('FASPAY_RETURN_URL', rtrim(env('APP_URL', ''), '/') . '/payment/faspay/return'),
+    //'return_url' => rtrim(env('APP_URL', ''), '/') . '/payment/faspay/return',
+    'notify_url' => env('FASPAY_CALLBACK_URL', rtrim(env('APP_URL', ''), '/') . '/api/payment/faspay/callback'),
+    'return_url' => env('FASPAY_RETURN_URL', rtrim(env('APP_URL', ''), '/') . '/payment/faspay/return'),
     /*
     |--------------------------------------------------------------------------
     | Payment Settings

@@ -44,9 +44,14 @@ class Registration extends Model
         'payment_expired_at',
         'payment_response',
         'payment_signature',
+        // ✅ VOUCHER FIELDS - TAMBAHAN BARU
+        'voucher_code',
+        'voucher_discount',
         // Attendance fields
         'has_attended',
         'attended_at',
+        'has_trial_attended',
+        'trial_attended_at',
         // WhatsApp fields
         'last_blasted_at',
         'last_successful_sent_at',
@@ -91,14 +96,18 @@ class Registration extends Model
             'last_blasted_at' => 'datetime',
             'last_successful_sent_at' => 'datetime',
             'attended_at' => 'datetime',
+            'trial_attended_at' => 'datetime',
             'birth_date' => 'date',
             'has_attended' => 'boolean',
+            'has_trial_attended' => 'boolean',
             'is_approved' => 'boolean',
+            // ✅ VOUCHER CASTS - TAMBAHAN BARU
+            'voucher_discount' => 'integer',
         ];
     }
 
     // ==================================================
-    // QR CODE METHODS (TIDAK BERUBAH)
+    // QR CODE METHODS
     // ==================================================
     protected function qrPath(): Attribute
     {
@@ -122,7 +131,7 @@ class Registration extends Model
     }
 
     // ==================================================
-    // WHATSAPP METHODS (TIDAK BERUBAH)
+    // WHATSAPP METHODS
     // ==================================================
     public function getMessageStatusAttribute()
     {
@@ -182,27 +191,43 @@ class Registration extends Model
         return $this->registration_type === 'individual' ? 'Individu' : 'Grup';
     }
 
+    /**
+     * ✅ Bow Category Label
+     */
+    public function getBowCategoryLabelAttribute()
+    {
+        $labels = [
+            // Compound
+            'compound-target' => 'Compound - Target',
+            'compound-hunting' => 'Compound - Hunting',
+            
+            // Recurve
+            'recurve-wooden' => 'Recurve - Wooden',
+            'recurve-olympic' => 'Recurve - Olympic',
+            'recurve-hunting' => 'Recurve - Hunting',
+            'recurve-barebow' => 'Recurve - Barebow',
+            'recurve-recreational' => 'Recurve - Recreational',
+            
+            // Traditional
+            'traditional-horsebow' => 'Traditional - Horsebow',
+            'traditional-jemparing' => 'Traditional - Jemparing',
+        ];
+
+        return $labels[$this->bow_category] ?? '-';
+    }
+
+    /**
+     * ✅ Bow Main Category Label
+     */
     public function getBowMainCategoryLabelAttribute()
     {
         $labels = [
-            'modern' => 'Modern (Hunting)',
+            'compound' => 'Compound',
+            'recurve' => 'Recurve',
             'traditional' => 'Traditional',
         ];
 
         return $labels[$this->bow_main_category] ?? '-';
-    }
-
-    public function getBowCategoryLabelAttribute()
-    {
-        $labels = [
-            'compound' => 'Compound Bow',
-            'recurve' => 'Recurve Bow',
-            'composite' => 'Composite Bow',
-            'wooden' => 'Wooden Bow',
-            'horsebow' => 'Horsebow',
-        ];
-
-        return $labels[$this->bow_category] ?? '-';
     }
 
     public function getGenderLabelAttribute()
@@ -219,7 +244,7 @@ class Registration extends Model
     }
 
     /**
-     * ✅ UPDATED: Payment Status Label untuk Faspay
+     * ✅ Payment Status Label
      */
     public function getPaymentStatusLabelAttribute()
     {
@@ -235,7 +260,7 @@ class Registration extends Model
     }
 
     /**
-     * ✅ UPDATED: Payment Status Color
+     * ✅ Payment Status Color
      */
     public function getPaymentStatusColorAttribute()
     {
@@ -287,6 +312,30 @@ class Registration extends Model
         }
         
         return $this->attributes['payment_channel_name'] ?? '-';
+    }
+
+    /**
+     * ✅ Get voucher info (NEW)
+     */
+    public function getVoucherInfoAttribute()
+    {
+        if (empty($this->voucher_code)) {
+            return null;
+        }
+
+        return [
+            'code' => $this->voucher_code,
+            'discount' => $this->voucher_discount,
+            'formatted_discount' => 'Rp ' . number_format($this->voucher_discount, 0, ',', '.'),
+        ];
+    }
+
+    /**
+     * ✅ Get final amount after voucher discount (NEW)
+     */
+    public function getFinalAmountAttribute()
+    {
+        return max(0, $this->amount - ($this->voucher_discount ?? 0));
     }
 
     /**

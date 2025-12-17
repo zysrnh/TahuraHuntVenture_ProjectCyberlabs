@@ -11,7 +11,21 @@ class VerifyCsrfToken extends Middleware
      *
      * @var array<int, string>
      */
-    protected $except = [
-        '/payment/faspay/callback',
-    ];
+    protected $addHttpCookie = false;
+
+protected $except = [
+    '/payment/faspay/callback',
+    '/payment/callback',
+    'payment/faspay/callback',
+    'payment/callback',
+    'payment/process',
+
+
+    'payment/check-voucher',
+
+
+    'form/prepare-checkout',
+    
+];
+
 }

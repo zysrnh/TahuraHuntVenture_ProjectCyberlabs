@@ -3,8 +3,11 @@
 namespace App\Http\Controllers\Registration;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\GenerateQr;
+use App\Models\Registration;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Illuminate\Validation\ValidationException;
 
@@ -22,16 +25,17 @@ class SeminarController extends Controller
     /**
      * ✅ PREPARE CHECKOUT
      * - Validasi input
-     * - Simpan data peserta ke session (belum ke DB)
-     * - Redirect ke route('payment.checkout') yang akan membuat transaksi Faspay
+     * - Simpan data peserta ke DB dengan status pending
+     * - Generate QR code langsung (belum kirim WA)
+     * - Redirect ke checkout
      */
     public function prepareCheckout(Request $request)
     {
+        DB::beginTransaction();
         try {
             Log::info('📥 PREPARE CHECKOUT START', [
                 'participants_count' => count($request->input('participants', [])),
                 'registration_type' => $request->input('registration_type'),
-                'session_id' => session()->getId(),
             ]);
 
             // ✅ VALIDASI INPUT
@@ -47,26 +51,21 @@ class SeminarController extends Controller
                 'participants.*.birth_date' => 'required|date|before:2012-12-31',
                 'participants.*.shirt_size' => 'required|in:XS,S,M,L,XL,XXL,XXXL',
                 'participants.*.has_bow' => 'nullable|in:yes,no',
-                'participants.*.bow_main_category' => 'nullable|in:compound,recurve,traditional',
                 'participants.*.bow_category' => [
                     'required',
                     'string',
                     function ($attribute, $value, $fail) {
                         $validCategories = [
-                            // Compound
                             'compound-target',
                             'compound-hunting',
-                            // Recurve
                             'recurve-wooden',
                             'recurve-olympic',
                             'recurve-hunting',
                             'recurve-barebow',
                             'recurve-recreational',
-                            // Traditional
                             'traditional-horsebow',
                             'traditional-jemparing',
                         ];
-
                         if (!in_array($value, $validCategories)) {
                             $fail('Kategori busur tidak valid.');
                         }
@@ -76,17 +75,11 @@ class SeminarController extends Controller
 
             Log::info('✅ VALIDATION PASSED');
 
-            // ✅ VALIDASI MANUAL CLUB
-            foreach ($validated['participants'] as $index => $participant) {
-                if ($participant['club'] === 'other' && empty($participant['club_manual'])) {
-                    throw ValidationException::withMessages([
-                        "participants.{$index}.club_manual" => "Nama club wajib diisi jika memilih 'Lainnya'."
-                    ]);
-                }
-            }
+            // ✅ Generate order_id
+            $orderId = 'ARCHERY-' . date('Ymd') . '-' . uniqid();
+            $savedRegistrations = [];
 
-            // ✅ CLEAN & MAP DATA PESERTA
-            $preparedParticipants = [];
+            // ✅ SIMPAN DATA - FIX: Simpan bow_category langsung dari form
             foreach ($validated['participants'] as $participant) {
                 $cleanPhone = $this->cleanPhoneNumber($participant['phone']);
 
@@ -94,74 +87,87 @@ class SeminarController extends Controller
                     ? $participant['club_manual']
                     : $participant['club'];
 
-                $parts = explode('-', $participant['bow_category']);
-                $mainCat = $parts[0];
-                $subCat = $parts[1] ?? null;
+                // ✅ PERBAIKAN: Simpan bow_category langsung tanpa diubah
+                // Format dari form sudah benar: "compound-target", "recurve-barebow", dll
+                $bowCategory = $participant['bow_category'];
 
-                if (in_array($mainCat, ['compound', 'recurve'])) {
-                    $bowMainCategory = 'modern';
-                    $bowCategory = $mainCat;
-                } else {
-                    $bowMainCategory = 'traditional';
-                    $bowCategory = $subCat === 'jemparing' ? 'wooden' : 'horsebow';
-                }
+                $registration = Registration::create([
+                    'registration_type' => $validated['registration_type'],
+                    'name' => $participant['name'],
+                    'phone' => $cleanPhone,
+                    'email' => $participant['email'] ?? 'test@dummy.email',
+                    'club' => $clubName,
+                    'gender' => $participant['gender'],
+                    'domicile' => $participant['domicile'],
+                    'birth_date' => $participant['birth_date'],
+                    'shirt_size' => $participant['shirt_size'],
+                    'has_bow' => $participant['has_bow'] ?? 'no',
+                    'bow_category' => $bowCategory, // ✅ Simpan format lengkap
+                    'order_id' => $orderId,
+                    'bill_no' => null,
+                    'trx_id' => null,
+                    'amount' => 0,
+                    'payment_channel' => 'XPRS',
+                    'is_approved' => false,
+                    'payment_status' => 'pending',
+                    'payment_expired_at' => now()->addHours(1),
+                ]);
 
-               $preparedParticipants[] = [
-    'name' => $participant['name'],
-    'phone' => $cleanPhone,
-    'email' => $participant['email'] ?? 'test@dummy.email', // ✅ tambahkan baris ini
-    'club' => $clubName,
-    'gender' => $participant['gender'],
-    'domicile' => $participant['domicile'],
-    'birth_date' => $participant['birth_date'],
-    'shirt_size' => $participant['shirt_size'],
-    'has_bow' => $participant['has_bow'] ?? 'no',
-    'bow_main_category' => $bowMainCategory,
-    'bow_category' => $bowCategory,
-];
-
+                $savedRegistrations[] = $registration;
             }
 
-            // ✅ SIMPAN KE SESSION UNTUK PaymentController
+            DB::commit();
+
+            // ✅ SIMPAN SESSION
             session([
                 'checkout_registration_type' => $validated['registration_type'],
-                'checkout_participants' => $preparedParticipants,
-                'checkout_total_participants' => count($preparedParticipants),
+                'checkout_order_id' => $orderId,
+                'checkout_total_participants' => count($savedRegistrations),
+                'checkout_registration_ids' => collect($savedRegistrations)->pluck('id')->toArray(),
             ]);
 
-            Log::info('✅ DATA STORED IN SESSION', [
-                'session_id' => session()->getId(),
-                'participants' => count($preparedParticipants),
+            Log::info('✅ REGISTRATIONS SAVED', [
+                'order_id' => $orderId,
+                'count' => count($savedRegistrations),
+                'bow_categories' => collect($savedRegistrations)->pluck('bow_category')->toArray(),
             ]);
 
-            // ✅ REDIRECT KE PAYMENT CHECKOUT (bukan langsung ke Faspay)
-            // PaymentController akan memanggil FaspayService untuk buat transaksi
-// ✅ KIRIM RESPONSE JSON AGAR FRONTEND BISA REDIRECT MANUAL
-return response()->json([
-    'success' => true,
-    'redirect_url' => route('payment.checkout'),
-]);
+            // ✅ KIRIM RESPONSE DULU
+            $response = response()->json([
+                'success' => true,
+                'redirect_url' => route('payment.checkout'),
+            ]);
+
+            // ✅ QR GENERATION SETELAH RESPONSE (pakai terminate)
+            app()->terminating(function () use ($savedRegistrations) {
+                foreach ($savedRegistrations as $registration) {
+                    GenerateQr::dispatch($registration);
+                    Log::info('✅ QR QUEUED', ['id' => $registration->id]);
+                }
+            });
+
+            return $response;
 
         } catch (ValidationException $e) {
+            DB::rollBack();
             Log::error('❌ VALIDATION ERROR', ['errors' => $e->errors()]);
             throw $e;
 
         } catch (\Exception $e) {
+            DB::rollBack();
             Log::error('❌ PREPARE CHECKOUT ERROR', [
                 'message' => $e->getMessage(),
                 'file' => $e->getFile(),
                 'line' => $e->getLine(),
             ]);
 
-            return back()
-                ->withErrors(['error' => 'Terjadi kesalahan: ' . $e->getMessage()])
-                ->withInput();
+            return response()->json([
+                'success' => false,
+                'message' => 'Terjadi kesalahan: ' . $e->getMessage()
+            ], 500);
         }
     }
 
-    /**
-     * Utility: Membersihkan format nomor HP
-     */
     private function cleanPhoneNumber(string $phone): string
     {
         $cleaned = preg_replace('/[^0-9]/', '', $phone);

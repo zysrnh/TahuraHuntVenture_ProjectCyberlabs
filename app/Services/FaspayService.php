@@ -44,7 +44,9 @@ class FaspayService
             'cust_phone' => (string) ($customerData['phone'] ?? ''),
 
             'bill_reff'  => $orderId,
-            'return_url' => $this->config['return_url'],
+            
+            // ✅ Return URL (redirect user setelah bayar)
+            'return_url' => $this->config['return_url'] ?? route('payment.faspay.return'),
 
             // ✅ Item detail
             'item' => array_map(function ($it, $i) {
@@ -59,7 +61,10 @@ class FaspayService
         // ✅ Signature format: sha1(md5(user_id + password + bill_no + bill_total))
         $payload['signature'] = $this->signCreate($billNo, (string) $billTotal);
 
-        Log::info('📤 FASPAY XPRESS CREATE (payload)', ['payload' => $payload]);
+        Log::info('📤 FASPAY XPRESS CREATE (payload)', [
+            'payload' => $payload,
+            'return_url_used' => $payload['return_url'],
+        ]);
 
         try {
             $resp = Http::timeout(45)
@@ -83,9 +88,21 @@ class FaspayService
                 throw new \Exception('Faspay Error: ' . $msg);
             }
 
+            // ✅ FIX: Generate trx_id fallback kalau Faspay gak return
+            $trxId = $result['trx_id'] ?? null;
+            
+            // Kalau sandbox gak return trx_id, generate sendiri
+            if (empty($trxId)) {
+                $trxId = 'TEMP_' . $billNo;
+                Log::warning('⚠️ Faspay tidak return trx_id, menggunakan temporary ID', [
+                    'bill_no' => $billNo,
+                    'temp_trx_id' => $trxId,
+                ]);
+            }
+
             return [
                 'success'          => true,
-                'trx_id'           => $result['trx_id'] ?? null,
+                'trx_id'           => $trxId,
                 'bill_no'          => $billNo,
                 'order_id'         => $orderId,
                 'amount'           => $billTotal,
@@ -191,7 +208,7 @@ class FaspayService
      */
     public function getAvailableChannels(): array
     {
-        return $this->config['channels'];
+        return $this->config['channels'] ?? [];
     }
 
     /**
