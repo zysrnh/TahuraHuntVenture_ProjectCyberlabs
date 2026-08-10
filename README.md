@@ -1,4 +1,3 @@
-# Molecule ALCO Event QR
 ## Installation
 ```
 composer install
